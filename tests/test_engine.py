@@ -1,0 +1,407 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from tavern_ledger.content import load_bundled_content
+from tavern_ledger.engine import (
+    ActionError,
+    TavernGame,
+    compute_enemy_damage,
+    compute_player_damage,
+)
+from tavern_ledger.state import StateError
+
+CONTENT = load_bundled_content()
+
+
+def force_event(game: TavernGame, event_id: str) -> None:
+    assert event_id in {event.id for event in CONTENT.events}
+    game.state.current_event_id = event_id
+    game.state.phase = "event"
+    game.state.combat = None
+
+
+def new_game(seed: int = 42) -> TavernGame:
+    return TavernGame.new(CONTENT, seed=seed)
+
+
+def test_new_game_initial_state() -> None:
+    game = new_game(seed=42)
+
+    assert game.state.night == 1
+    assert game.state.encounter_index == 0
+    assert game.state.phase == "event"
+    assert game.state.outcome is None
+    assert game.state.combat is None
+    assert game.state.player.hp == 32
+    assert game.state.player.max_hp == 32
+    assert game.state.player.gold == 40
+    assert game.state.player.reputation == 0
+    assert game.state.player.attack == 6
+    assert game.state.player.defense == 1
+    assert game.state.player.inventory == {
+        "ale": 4,
+        "stew": 3,
+        "mulled_wine": 1,
+        "bandage": 2,
+        "herbs": 1,
+    }
+    assert game.event is not None
+    assert game.state.current_event_id in {event.id for event in CONTENT.events}
+    assert game.state.current_event_id in game.state.used_events
+    assert any("pay off 260 gold" in message for message in game.state.messages)
+
+
+def test_new_game_rejects_non_integer_seed() -> None:
+    with pytest.raises(ValueError, match="seed"):
+        TavernGame.new(CONTENT, seed=True)  # type: ignore[arg-type]
+
+
+def test_same_seed_is_deterministic() -> None:
+    first = new_game(seed=42)
+    second = new_game(seed=42)
+
+    assert first.state.to_dict() == second.state.to_dict()
+    assert first.to_save_dict() == second.to_save_dict()
+
+    first_messages = first.choose(2)
+    second_messages = second.choose(2)
+    assert first_messages == second_messages
+    assert first.state.to_dict() == second.state.to_dict()
+
+
+def test_choice_requirements_are_enforced() -> None:
+    game = new_game()
+    force_event(game, "thirsty_traveler")
+    game.state.player.inventory = {}
+
+    statuses = game.available_choices()
+    assert [available for _, available, _ in statuses] == [False, False, True]
+    assert "House Ale" in statuses[0][2]
+    assert "Hearth Stew" in statuses[1][2]
+    assert statuses[2][2] == ""
+
+    with pytest.raises(ActionError, match="Requires"):
+        game.choose(0)
+    assert game.state.encounter_index == 0
+
+    game.state.player.inventory = {"ale": 1}
+    statuses = game.available_choices()
+    assert statuses[0][1] is True and statuses[0][2] == ""
+
+    messages = game.choose(0)
+    assert game.state.player.gold == 52
+    assert game.state.player.reputation == 1
+    assert "ale" not in game.state.player.inventory
+    assert game.state.encounter_index == 1
+    assert any("House Ale" in message for message in messages)
+    assert game.state.current_event_id is not None
+
+
+def test_negative_effects_clamp_gold_reputation_and_hp() -> None:
+    game = new_game()
+    force_event(game, "rowdy_mercenary")
+    game.state.player.gold = 5
+    game.state.player.reputation = 0
+    game.state.player.inventory = {}
+
+    messages = game.choose(2)  # ignore him: -8 gold, -1 reputation
+
+    assert game.state.player.gold == 0
+    assert game.state.player.reputation == 0
+    assert any("Gold -5" in message for message in messages)
+    assert all("Reputation +0" not in message for message in messages)
+
+
+def test_hp_effects_clamp_to_bounds_and_items_are_added_and_consumed() -> None:
+    game = new_game()
+    force_event(game, "wandering_healer")
+    game.state.player.hp = 25
+    game.state.player.gold = 20
+    messages = game.choose(0)  # pay 10 gold, heal 12 HP
+    assert game.state.player.gold == 10
+    assert game.state.player.hp == 32
+    assert any("HP +7" in message for message in messages)
+
+    force_event(game, "old_regular")
+    game.state.player.inventory = {"ale": 1}
+    game.choose(0)
+    assert game.state.player.inventory.get("bandage") == 1
+    assert "ale" not in game.state.player.inventory
+
+
+def test_using_item_heals_but_does_not_exceed_max_hp() -> None:
+    game = new_game()
+    force_event(game, "wandering_healer")
+    game.state.player.gold = 100
+    game.state.player.hp = 30
+    game.choose(0)
+    assert game.state.player.hp == 32
+    assert game.state.player.gold == 90
+
+
+def test_night_progression_rests_and_caps_at_max_hp() -> None:
+    game = new_game(seed=7)
+    force_event(game, "quiet_evening")
+    game.state.player.gold = 0
+    game.state.player.hp = 20
+    game.choose(2)  # count coins: +3 gold, resolves first encounter
+    assert game.state.night == 1
+    assert game.state.encounter_index == 1
+
+    force_event(game, "quiet_evening")
+    messages = game.choose(2)
+    assert game.state.night == 2
+    assert game.state.encounter_index == 0
+    assert game.state.player.hp == 23
+    assert any("Night 2 begins" in message for message in messages)
+    assert any("recover 3 HP" in message for message in messages)
+
+    # Rest heal never exceeds max_hp
+    force_event(game, "quiet_evening")
+    game.state.encounter_index = 1
+    game.state.player.hp = 31
+    messages = game.choose(2)
+    assert game.state.night == 3
+    assert game.state.player.hp == 32
+    assert any("recover 1 HP" in message for message in messages)
+
+
+def test_early_victory_when_debt_can_be_paid() -> None:
+    game = new_game()
+    game.state.player.gold = CONTENT.config.debt - 5
+    game.state.player.inventory = {"ale": 1}
+    force_event(game, "old_regular")
+
+    messages = game.choose(0)  # +6 gold -> reaches debt
+
+    assert game.state.phase == "victory"
+    assert game.state.outcome == "debt_paid"
+    assert game.state.is_over()
+    assert game.state.combat is None
+    assert game.state.current_event_id is None
+    assert any("pay off the deed" in message for message in messages)
+
+
+def test_defeat_on_final_night_when_debt_is_unpaid() -> None:
+    game = new_game()
+    game.state.night = CONTENT.config.max_nights
+    game.state.encounter_index = CONTENT.config.events_per_night - 1
+    game.state.player.gold = 0
+    force_event(game, "quiet_evening")
+
+    messages = game.choose(2)  # +3 gold, not enough for debt
+
+    assert game.state.phase == "defeat"
+    assert game.state.outcome == "debt_unpaid"
+    assert game.state.is_over()
+    assert game.state.current_event_id is None
+    assert any("landlord takes the deed" in message for message in messages)
+    assert any("257 gold short" in message for message in messages)
+
+
+def test_damage_formulas() -> None:
+    assert compute_player_damage(6, 0, 0, 0) == 6
+    assert compute_player_damage(6, 1, 1, 1) == 7
+    assert compute_player_damage(6, 0, 10, 0) == 1  # minimum damage is 1
+
+    assert compute_enemy_damage(6, 1, False, 0) == 5
+    assert compute_enemy_damage(6, 1, True, 0) == 3  # (5+1)//2
+    assert compute_enemy_damage(4, 1, True, 1) == 2  # ceil(4/2)
+    assert compute_enemy_damage(1, 5, False, 1) == 0  # cannot go negative
+
+
+def test_combat_trigger_attack_victory_and_rewards() -> None:
+    game = new_game(seed=5)
+    force_event(game, "rowdy_mercenary")
+    start_gold = game.state.player.gold
+    game.state.player.reputation = 0
+
+    messages = game.choose(0)
+    assert game.state.phase == "combat"
+    assert game.state.combat is not None
+    assert game.state.combat.enemy_id == "rowdy_patron"
+    assert game.state.combat.enemy_hp == 14
+    assert any("Prepare for a fight" in message for message in messages)
+
+    seen_messages: list[str] = []
+    for _ in range(20):
+        if game.state.phase != "combat":
+            break
+        seen_messages.extend(game.attack())
+
+    assert game.state.phase == "event"
+    assert game.state.combat is None
+    assert game.state.player.gold == start_gold + 18
+    assert game.state.player.reputation == 2  # +1 enemy reward, +1 choice effect
+    assert game.state.encounter_index == 1
+    assert any("yields" in message for message in seen_messages)
+    assert any("strike" in message for message in seen_messages)
+
+
+def test_defend_halves_damage_and_resets_guard() -> None:
+    game = new_game(seed=11)
+    force_event(game, "rowdy_mercenary")
+    game.choose(0)
+    start_hp = game.state.player.hp
+
+    messages = game.defend()
+
+    # Rowdy Patron: attack 4, player defense 1 => raw 3-4; guarded ceil half => 2
+    assert game.state.player.hp == start_hp - 2
+    assert game.state.combat is not None
+    assert game.state.combat.guarding is False
+    assert any("raise your guard" in message for message in messages)
+
+
+def test_use_item_in_combat_heals_consumes_and_triggers_enemy_turn() -> None:
+    game = new_game(seed=3)
+    force_event(game, "rowdy_mercenary")
+    game.choose(0)
+    game.state.player.hp = 10
+    game.state.player.inventory = {"bandage": 1, "ale": 1}
+
+    messages = game.use_item("bandage")
+
+    # Heals 8 -> 18, then enemy hits for 3-4 -> 14-15
+    assert 14 <= game.state.player.hp <= 15
+    assert "bandage" not in game.state.player.inventory  # last one consumed
+    assert any("recover 8 HP" in message for message in messages)
+
+    with pytest.raises(ActionError, match="cannot be used in a fight"):
+        game.use_item("ale")
+    with pytest.raises(ActionError, match="You have no"):
+        game.use_item("bandage")
+    with pytest.raises(ActionError, match="Unknown item"):
+        game.use_item("mystery_meat")
+
+
+def test_flee_costs_reputation_and_advances_encounter() -> None:
+    game = new_game()
+    force_event(game, "rowdy_mercenary")
+    game.choose(0)
+    game.state.player.reputation = 2
+
+    messages = game.flee()
+
+    assert game.state.phase == "event"
+    assert game.state.combat is None
+    assert game.state.player.reputation == 1
+    assert game.state.encounter_index == 1
+    assert any("slip away" in message for message in messages)
+
+    # Fleeing at zero reputation reports unchanged, not -0
+    force_event(game, "rowdy_mercenary")
+    game.state.player.reputation = 0
+    game.choose(0)
+    messages = game.flee()
+    assert any("Reputation unchanged" in message for message in messages)
+
+
+def test_combat_defeat_ends_the_game() -> None:
+    game = new_game(seed=5)
+    force_event(game, "rowdy_mercenary")
+    game.choose(0)
+    game.state.player.hp = 1
+
+    messages = game.attack()
+
+    assert game.state.phase == "defeat"
+    assert game.state.outcome == "defeated"
+    assert game.state.combat is None
+    assert game.state.current_event_id is None
+    assert any("goes dark" in message for message in messages)
+
+
+def test_weapon_bonus_increases_damage() -> None:
+    game = new_game(seed=5)
+    force_event(game, "rowdy_mercenary")
+    game.choose(0)
+    game.state.player.inventory = {"oak_cudgel": 1}
+    assert game._weapon_bonus() == 2
+    plunder = game.state.player.inventory
+    plunder["iron_skillet"] = 1
+    assert game._weapon_bonus() == 2  # best weapon, not stacked
+
+
+def test_action_errors_for_wrong_phase_and_bad_index() -> None:
+    game = new_game()
+    with pytest.raises(ActionError, match="between 1 and"):
+        game.choose(99)
+    with pytest.raises(ActionError, match="not in combat"):
+        game.attack()
+    with pytest.raises(ActionError, match="not in combat"):
+        game.defend()
+    with pytest.raises(ActionError, match="not in combat"):
+        game.flee()
+    with pytest.raises(ActionError, match="not in combat"):
+        game.use_item("bandage")
+
+    force_event(game, "rowdy_mercenary")
+    game.choose(0)
+    with pytest.raises(ActionError, match="Choices are only available"):
+        game.available_choices()
+    with pytest.raises(ActionError, match="only choose during an event"):
+        game.choose(0)
+
+
+def test_save_dict_roundtrip_restores_rng_and_combat() -> None:
+    game = new_game(seed=9)
+    force_event(game, "rowdy_mercenary")
+    game.choose(0)
+    game.attack()  # consume some RNG before saving
+
+    payload = json.loads(json.dumps(game.to_save_dict()))
+    restored = TavernGame.from_save_dict(CONTENT, payload)
+
+    assert restored.state.to_dict() == game.state.to_dict()
+
+    original_messages = game.attack()
+    restored_messages = restored.attack()
+    assert original_messages == restored_messages
+    assert restored.state.to_dict() == game.state.to_dict()
+
+
+def test_from_save_dict_rejects_corrupt_payloads() -> None:
+    with pytest.raises(StateError, match="save payload"):
+        TavernGame.from_save_dict(CONTENT, [])
+
+    payload = new_game(seed=1).to_save_dict()
+    payload["state"]["current_event_id"] = "missing_event"
+    with pytest.raises(StateError, match="unknown event"):
+        TavernGame.from_save_dict(CONTENT, payload)
+
+    payload = new_game(seed=1).to_save_dict()
+    payload["rng_state"] = ["bad"]
+    with pytest.raises(StateError, match="rng_state"):
+        TavernGame.from_save_dict(CONTENT, payload)
+
+    payload = new_game(seed=1).to_save_dict()
+    payload["state"]["player"]["inventory"] = {"mystery_meat": 1}
+    with pytest.raises(StateError, match="unknown item"):
+        TavernGame.from_save_dict(CONTENT, payload)
+
+    payload = new_game(seed=1).to_save_dict()
+    payload["state"]["phase"] = "combat"
+    payload["state"]["combat"] = None
+    with pytest.raises(StateError, match="combat phase requires"):
+        TavernGame.from_save_dict(CONTENT, payload)
+
+    payload = new_game(seed=1).to_save_dict()
+    payload["state"]["combat"] = {
+        "enemy_id": "rowdy_patron",
+        "enemy_hp": 10,
+        "choice_index": 0,
+        "guarding": False,
+        "turn": 1,
+    }
+    with pytest.raises(StateError, match="only valid during combat"):
+        TavernGame.from_save_dict(CONTENT, payload)
+
+    payload = new_game(seed=1).to_save_dict()
+    payload["state"]["phase"] = "victory"
+    payload["state"]["outcome"] = None
+    with pytest.raises(StateError, match="requires an outcome"):
+        TavernGame.from_save_dict(CONTENT, payload)
