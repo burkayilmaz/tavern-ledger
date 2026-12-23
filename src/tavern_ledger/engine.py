@@ -25,9 +25,13 @@ class ActionError(RuntimeError):
 
 def resolve_victory_outcome(content: GameContent, gold: int, reputation: int) -> str:
     """Pick the victory ending id from final gold and reputation."""
-    if "tavern_legend" in content.endings and reputation >= 12:
+    config = content.config
+    if (
+        "tavern_legend" in content.endings
+        and reputation >= config.legend_reputation
+    ):
         return "tavern_legend"
-    if "golden_taproom" in content.endings and gold >= content.config.debt + 80:
+    if "golden_taproom" in content.endings and gold >= config.debt + config.golden_margin:
         return "golden_taproom"
     return "debt_paid"
 

@@ -1,0 +1,530 @@
+{
+  "meta": {
+    "title": "Tavern Ledger: The Frost Fair",
+    "version": 3
+  },
+  "config": {
+    "max_nights": 5,
+    "events_per_night": 2,
+    "starting_gold": 35,
+    "debt": 140,
+    "starting_hp": 28,
+    "max_hp": 28,
+    "player_attack": 6,
+    "player_defense": 1,
+    "rest_heal": 3,
+    "legend_reputation": 19,
+    "golden_margin": 10,
+    "starting_inventory": {
+      "mulled_wine": 2,
+      "stew": 2,
+      "cocoa": 2,
+      "firewood": 2,
+      "bandage": 1
+    }
+  },
+  "items": {
+    "ale": {
+      "name": "House Ale",
+      "description": "A frothy pint brewed in the cellar.",
+      "kind": "stock",
+      "value": 4
+    },
+    "stew": {
+      "name": "Hearth Stew",
+      "description": "A hearty bowl of stew that keeps the cold out.",
+      "kind": "stock",
+      "value": 6
+    },
+    "mulled_wine": {
+      "name": "Mulled Wine",
+      "description": "Warm spiced wine. Restores 6 HP when drunk.",
+      "kind": "consumable",
+      "value": 8,
+      "heal": 6
+    },
+    "bandage": {
+      "name": "Clean Bandage",
+      "description": "Patches up cuts and bruises. Restores 8 HP.",
+      "kind": "consumable",
+      "value": 5,
+      "heal": 8
+    },
+    "cocoa": {
+      "name": "Spiced Cocoa",
+      "description": "Rich cocoa with cinnamon and chili. Restores 7 HP.",
+      "kind": "consumable",
+      "value": 6,
+      "heal": 7
+    },
+    "firewood": {
+      "name": "Bundle of Firewood",
+      "description": "Dry logs for the brazier. Worth its weight in warmth.",
+      "kind": "stock",
+      "value": 4
+    },
+    "ice_pick": {
+      "name": "Ice Pick",
+      "description": "A sturdy pick recovered from the goblins. +1 damage in a brawl.",
+      "kind": "weapon",
+      "value": 10,
+      "attack_bonus": 1
+    }
+  },
+  "enemies": {
+    "snow_goblin": {
+      "name": "Snow Goblin",
+      "description": "A small blue creature with a sack full of stolen lanterns.",
+      "hp": 15,
+      "attack": 5,
+      "defense": 0,
+      "gold_reward": 20,
+      "reputation_reward": 1
+    },
+    "ice_thug": {
+      "name": "Ice Thug",
+      "description": "A heavyset enforcer working for the rival ice merchant.",
+      "hp": 21,
+      "attack": 6,
+      "defense": 1,
+      "gold_reward": 32,
+      "reputation_reward": 2
+    }
+  },
+  "statuses": {
+    "warmed": {
+      "name": "Warmed",
+      "description": "+1 attack and +1 defense for 2 encounters.",
+      "kind": "buff",
+      "duration": 2,
+      "attack_modifier": 1,
+      "defense_modifier": 1
+    },
+    "inspired": {
+      "name": "Inspired",
+      "description": "+2 attack for 2 encounters.",
+      "kind": "buff",
+      "duration": 2,
+      "attack_modifier": 2,
+      "defense_modifier": 0
+    },
+    "frostbitten": {
+      "name": "Frostbitten",
+      "description": "-1 attack and -1 defense for 2 encounters.",
+      "kind": "debuff",
+      "duration": 2,
+      "attack_modifier": -1,
+      "defense_modifier": -1
+    }
+  },
+  "endings": {
+    "debt_paid": {
+      "title": "A Warm Winter",
+      "text": "You pay off the debt before the Frost Fair closes. Your tavern glows warm against the snow.",
+      "victory": true
+    },
+    "tavern_legend": {
+      "title": "Hero of the Frost Fair",
+      "text": "The whole market cheers your name as the debt is paid. Travelers will speak of your hearth for winters to come.",
+      "victory": true
+    },
+    "golden_taproom": {
+      "title": "The Grand Ice Cellar",
+      "text": "The debt is paid and your purse is still heavy with gold. You expand the cellar with crystal-clear ice and finest barrels.",
+      "victory": true
+    },
+    "debt_unpaid": {
+      "title": "Out in the Cold",
+      "text": "The Frost Fair packs up and the debt remains unpaid. The landlord seals the shutters for good.",
+      "victory": false
+    },
+    "defeated": {
+      "title": "Lost in the Snow",
+      "text": "The cold creeps in and the lantern flickers out. The tavern waits for a new keeper.",
+      "victory": false
+    }
+  },
+  "achievements": {
+    "lantern_keeper": {
+      "name": "Lantern Keeper",
+      "description": "Win a brawl at the Frost Fair.",
+      "condition": {"type": "combats_won", "min": 1}
+    },
+    "hot_drinks": {
+      "name": "Hot Drinks",
+      "description": "Use 2 consumables in combat.",
+      "condition": {"type": "items_used", "min": 2}
+    },
+    "beloved_host": {
+      "name": "Beloved Host",
+      "description": "Reach 10 reputation at the fair.",
+      "condition": {"type": "reputation", "min": 10}
+    },
+    "heavy_purse": {
+      "name": "Heavy Purse",
+      "description": "Hold 150 gold at once.",
+      "condition": {"type": "max_gold", "min": 150}
+    },
+    "fair_owner": {
+      "name": "Fair Owner",
+      "description": "Pay off the debt at the Frost Fair.",
+      "condition": {"type": "victory"}
+    },
+    "frost_legend": {
+      "name": "Hero of the Frost Fair",
+      "description": "Earn the Hero of the Frost Fair ending.",
+      "condition": {"type": "outcome", "value": "tavern_legend"}
+    }
+  },
+  "events": [
+    {
+      "id": "frozen_traveler",
+      "title": "A Frozen Traveler",
+      "text": "A traveler stumbles in from the snow, teeth chattering and cloak stiff with ice.",
+      "weight": 3,
+      "min_night": 1,
+      "choices": [
+        {
+          "label": "Serve a cup of spiced cocoa",
+          "result": "The traveler wraps both hands around the cup and sighs with relief.",
+          "requirements": {"items": {"cocoa": 1}},
+          "effects": {"gold": 12, "reputation": 1, "consume": {"cocoa": 1}}
+        },
+        {
+          "label": "Bring a hot bowl of stew",
+          "result": "The traveler eats every bite and leaves a stack of coins on the bar.",
+          "requirements": {"items": {"stew": 1}},
+          "effects": {"gold": 14, "reputation": 1, "consume": {"stew": 1}}
+        },
+        {
+          "label": "Point them toward the brazier",
+          "result": "They thaw by the fire and tell everyone who listens about your kindness.",
+          "effects": {"reputation": 1}
+        }
+      ]
+    },
+    {
+      "id": "snow_goblin_raid",
+      "title": "Snow Goblin Raid",
+      "text": "Three snow goblins are snatching lanterns from the market stalls and stuffing them into a bulging sack.",
+      "weight": 2,
+      "min_night": 1,
+      "choices": [
+        {
+          "label": "Chase them into the snow",
+          "result": "You catch the goblins behind the icehouse and recover the stolen lanterns.",
+          "effects": {"reputation": 1, "add_items": {"ice_pick": 1}},
+          "combat": "snow_goblin"
+        },
+        {
+          "label": "Bait them with a mug of cocoa",
+          "result": "The goblins trade their sack of lanterns for the warm drink and scurry off happily.",
+          "requirements": {"items": {"cocoa": 1}},
+          "effects": {
+            "reputation": 1,
+            "consume": {"cocoa": 1},
+            "add_items": {"firewood": 1}
+          }
+        },
+        {
+          "label": "Let them take what they want",
+          "result": "They vanish into the storm, leaving a trail of broken lantern glass and a dented shutter.",
+          "effects": {"gold": -6, "reputation": -1, "add_statuses": ["frostbitten"]}
+        }
+      ]
+    },
+    {
+      "id": "frozen_pipes",
+      "title": "Frozen Pipes",
+      "text": "The tavern's water pipes have frozen solid overnight. No tea, no washing, and the guests are complaining.",
+      "weight": 2,
+      "min_night": 2,
+      "choices": [
+        {
+          "label": "Thaw them with firewood",
+          "result": "You wrap the pipes in hot cloths until water runs again. The warmth spreads through the taproom.",
+          "requirements": {"items": {"firewood": 1}},
+          "effects": {"reputation": 1, "consume": {"firewood": 1}, "add_statuses": ["warmed"]}
+        },
+        {
+          "label": "Wrap them in your own cloak",
+          "result": "Your cloak is ruined and your arms ache, but the water flows again before the evening rush.",
+          "effects": {"hp": -2, "reputation": 1}
+        },
+        {
+          "label": "Ignore it until morning",
+          "result": "Without water you have to buy a barrel from the market at a steep price.",
+          "effects": {"gold": -5}
+        }
+      ]
+    },
+    {
+      "id": "mulled_wine_contest",
+      "title": "Mulled Wine Contest",
+      "text": "The market guild announces an impromptu mulled wine contest. The prize is a small purse of gold and a shiny ribbon.",
+      "weight": 2,
+      "min_night": 2,
+      "choices": [
+        {
+          "label": "Enter with your house mulled wine",
+          "result": "The judges empty their cups and award you the ribbon. The crowd cheers your name.",
+          "requirements": {"items": {"mulled_wine": 1}},
+          "effects": {
+            "gold": 18,
+            "reputation": 2,
+            "consume": {"mulled_wine": 1},
+            "add_statuses": ["inspired"]
+          }
+        },
+        {
+          "label": "Sell small samples to the crowd",
+          "result": "A few coins change hands and a handful of new customers promise to visit the tavern.",
+          "effects": {"gold": 6, "reputation": 1}
+        },
+        {
+          "label": "Watch and take notes",
+          "result": "You learn a trick or two from the other keepers and feel inspired.",
+          "effects": {"reputation": 1, "add_statuses": ["inspired"]}
+        }
+      ]
+    },
+    {
+      "id": "ice_thug",
+      "title": "The Ice Merchant's Thug",
+      "text": "A heavyset thug blocks your door. His boss, the rival ice merchant, wants you to stop selling warm drinks.",
+      "weight": 2,
+      "min_night": 2,
+      "choices": [
+        {
+          "label": "Stand your ground",
+          "result": "You stand tall in the doorway. The whole market watches.",
+          "effects": {"reputation": 1},
+          "combat": "ice_thug"
+        },
+        {
+          "label": "Pay him 12 gold to leave",
+          "result": "He pockets the coins and wanders off toward the rival's stall.",
+          "requirements": {"gold_min": 12},
+          "effects": {"gold": -12, "reputation": 1}
+        },
+        {
+          "label": "Offer him a cup of spiced cocoa",
+          "result": "He drinks it slowly, shrugs, and mutters that he was never here.",
+          "requirements": {"items": {"cocoa": 1}},
+          "effects": {"reputation": 1, "consume": {"cocoa": 1}}
+        }
+      ]
+    },
+    {
+      "id": "lost_child",
+      "title": "A Lost Child",
+      "text": "A small child in a patched coat is crying by the lanternpost. They have lost their parents in the crowd.",
+      "weight": 2,
+      "min_night": 1,
+      "choices": [
+        {
+          "label": "Search the market together",
+          "result": "You tramp through the snow until you find the worried parents. They press cocoa and firewood into your hands.",
+          "effects": {
+            "hp": -2,
+            "reputation": 3,
+            "add_items": {"cocoa": 1, "firewood": 1}
+          }
+        },
+        {
+          "label": "Call the market watch",
+          "result": "The watch takes the child home. They take a small fee for their trouble.",
+          "effects": {"gold": -3, "reputation": 1}
+        },
+        {
+          "label": "Warm the child with stew",
+          "result": "The child stops crying and remembers where their parents were standing.",
+          "requirements": {"items": {"stew": 1}},
+          "effects": {"reputation": 2, "consume": {"stew": 1}, "add_items": {"firewood": 1}}
+        }
+      ]
+    },
+    {
+      "id": "frozen_kegs",
+      "title": "Frozen Kegs",
+      "text": "The frost has crept into the back room and your spare kegs of ale are frozen solid.",
+      "weight": 2,
+      "min_night": 2,
+      "choices": [
+        {
+          "label": "Thaw them by the hearth with firewood",
+          "result": "By evening the ale is flowing again and the regulars raise their mugs in thanks.",
+          "requirements": {"items": {"firewood": 1}},
+          "effects": {
+            "reputation": 1,
+            "consume": {"firewood": 1},
+            "add_items": {"ale": 2}
+          }
+        },
+        {
+          "label": "Sell it as 'Ice Ale' to a curious crowd",
+          "result": "A few adventurous drinkers pay to try the slushy experiment. Most of them are not impressed.",
+          "effects": {"gold": 8, "reputation": -1}
+        },
+        {
+          "label": "Leave the kegs frozen",
+          "result": "You make do without ale tonight. Nobody complains too loudly.",
+          "effects": {}
+        }
+      ]
+    },
+    {
+      "id": "carol_singers",
+      "title": "Carol Singers",
+      "text": "A group of carol singers in mismatched woolens stops outside your window and launches into a song about warm taverns.",
+      "weight": 1,
+      "min_night": 3,
+      "choices": [
+        {
+          "label": "Treat them to spiced cocoa",
+          "result": "They toast your health with the cocoa and add your tavern to the next verse of their song.",
+          "requirements": {"items": {"cocoa": 1}},
+          "effects": {
+            "gold": 8,
+            "reputation": 2,
+            "consume": {"cocoa": 1},
+            "add_statuses": ["inspired"]
+          }
+        },
+        {
+          "label": "Join in with the chorus",
+          "result": "Your singing is not perfect, but the crowd loves it and a few coins land in the tip jar.",
+          "effects": {"gold": 3, "reputation": 1}
+        },
+        {
+          "label": "Ask them to move along",
+          "result": "The music stops abruptly. A few guests frown at you over their mugs.",
+          "effects": {"reputation": -1}
+        }
+      ]
+    },
+    {
+      "id": "market_inspector",
+      "title": "The Market Inspector",
+      "text": "A market inspector with a frosty moustache asks to see your stall permit and taps her ledger meaningfully.",
+      "weight": 1,
+      "min_night": 3,
+      "choices": [
+        {
+          "label": "Pay the 10 gold permit fee",
+          "result": "She stamps your permit and wishes you a busy fair. The other keepers nod approvingly.",
+          "requirements": {"gold_min": 10},
+          "effects": {"gold": -10, "reputation": 1}
+        },
+        {
+          "label": "Haggle using your good name",
+          "result": "She has heard of your tavern and agrees to a reduced fee.",
+          "requirements": {"reputation_min": 3, "gold_min": 5},
+          "effects": {"gold": -5, "reputation": 1}
+        },
+        {
+          "label": "Argue about the fine print",
+          "result": "The argument draws a crowd and the inspector writes your name in a very thick book.",
+          "effects": {"reputation": -2}
+        }
+      ]
+    },
+    {
+      "id": "blizzard_night",
+      "title": "Blizzard Night",
+      "text": "A blizzard howls through the market and a dozen half-frozen guests crowd into your taproom for shelter.",
+      "weight": 2,
+      "min_night": 4,
+      "choices": [
+        {
+          "label": "Feed the hearth with firewood",
+          "result": "The fire roars and the whole room glows with warmth. Nobody wants to leave.",
+          "requirements": {"items": {"firewood": 1}},
+          "effects": {
+            "hp": 2,
+            "reputation": 2,
+            "consume": {"firewood": 1},
+            "add_statuses": ["warmed"]
+          }
+        },
+        {
+          "label": "Sell mulled wine to the shivering crowd",
+          "result": "The spiced wine disappears faster than you can pour it.",
+          "requirements": {"items": {"mulled_wine": 1}},
+          "effects": {"gold": 14, "reputation": 2, "consume": {"mulled_wine": 1}}
+        },
+        {
+          "label": "Bar the doors and wait out the storm",
+          "result": "You sit by a single candle and listen to the wind. Morning comes quietly.",
+          "effects": {}
+        }
+      ]
+    },
+    {
+      "id": "gift_exchange",
+      "title": "The Gift Exchange",
+      "text": "The market keepers hold a small gift exchange by the great bonfire. Everyone is expected to bring something.",
+      "weight": 1,
+      "min_night": 4,
+      "choices": [
+        {
+          "label": "Share a round of spiced cocoa",
+          "result": "Warm cups pass around the circle and a merchant leaves a generous donation for your tavern.",
+          "requirements": {"items": {"cocoa": 1}},
+          "effects": {"gold": 18, "reputation": 2, "consume": {"cocoa": 1}}
+        },
+        {
+          "label": "Swap stories by the bonfire",
+          "result": "Your tales of the tavern brawls make everyone laugh and earn you a few friends.",
+          "effects": {"reputation": 1}
+        },
+        {
+          "label": "Trade firewood for bandages",
+          "result": "The healer next door gladly swaps clean bandages for your dry logs.",
+          "requirements": {"items": {"firewood": 1}},
+          "effects": {
+            "reputation": 1,
+            "consume": {"firewood": 1},
+            "add_items": {"bandage": 2}
+          }
+        }
+      ]
+    },
+    {
+      "id": "frost_festival_finale",
+      "title": "The Frost Fair Finale",
+      "text": "Lanterns flare along the frozen canal and the whole market gathers for the final night of the Frost Fair.",
+      "weight": 2,
+      "min_night": 5,
+      "choices": [
+        {
+          "label": "Serve mulled wine to the crowd",
+          "result": "The crowd raises their cups to your tavern as fireworks crackle over the ice.",
+          "requirements": {"items": {"mulled_wine": 1}},
+          "effects": {
+            "gold": 26,
+            "reputation": 2,
+            "consume": {"mulled_wine": 1},
+            "add_statuses": ["warmed"]
+          }
+        },
+        {
+          "label": "Light the great bonfire with firewood",
+          "result": "The bonfire catches and the whole market glows. Everyone remembers who kept the fire alive.",
+          "requirements": {"items": {"firewood": 1}},
+          "effects": {
+            "gold": 10,
+            "reputation": 3,
+            "consume": {"firewood": 1},
+            "add_statuses": ["warmed"]
+          }
+        },
+        {
+          "label": "Keep a quiet stall at the edge",
+          "result": "You watch the fireworks from your doorway and earn a modest handful of coins.",
+          "effects": {"gold": 4, "reputation": 1}
+        }
+      ]
+    }
+  ]
+}

@@ -27,7 +27,7 @@ tavern-ledger = "tavern_ledger.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-tavern_ledger = ["data/*.json"]
+tavern_ledger = ["data/*.json", "data/packs/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

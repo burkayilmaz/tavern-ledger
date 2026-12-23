@@ -129,6 +129,8 @@ class GameConfig:
     player_defense: int
     rest_heal: int
     starting_inventory: dict[str, int]
+    legend_reputation: int = 12
+    golden_margin: int = 80
 
 
 @dataclass(frozen=True)

@@ -16,7 +16,12 @@ from rich.rule import Rule
 from rich.table import Table
 
 from tavern_ledger import __version__
-from tavern_ledger.content import ContentError, load_bundled_content, load_content
+from tavern_ledger.content import (
+    ContentError,
+    bundled_pack_names,
+    load_bundled_content,
+    load_content,
+)
 from tavern_ledger.engine import ActionError, TavernGame
 from tavern_ledger.models import GameContent
 from tavern_ledger.persistence import (
@@ -43,6 +48,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     play_parser.add_argument("--seed", type=int, default=None, help="RNG seed for a new game")
     play_parser.add_argument("--load", metavar="SLOT", default=None, help="Load a saved slot")
+    play_parser.add_argument(
+        "--pack", default="classic", help="Bundled content pack (default: classic)"
+    )
     play_parser.add_argument("--save-dir", default=None, help="Directory for the saves database")
     play_parser.add_argument("--content", default=None, help="Path to a custom content JSON file")
 
@@ -53,6 +61,9 @@ def build_parser() -> argparse.ArgumentParser:
     inspect_parser.add_argument("slot", help="Save slot name")
     inspect_parser.add_argument("--save-dir", default=None, help="Directory for the saves database")
     inspect_parser.add_argument(
+        "--pack", default="classic", help="Bundled content pack (default: classic)"
+    )
+    inspect_parser.add_argument(
         "--content", default=None, help="Path to a custom content JSON file"
     )
 
@@ -62,13 +73,21 @@ def build_parser() -> argparse.ArgumentParser:
     leaderboard_parser.add_argument("--seed", type=int, default=None, help="Filter by seed")
     leaderboard_parser.add_argument("--limit", type=int, default=10, help="Maximum entries")
     leaderboard_parser.add_argument(
+        "--pack", default="classic", help="Pack used to label ending titles (default: classic)"
+    )
+    leaderboard_parser.add_argument(
         "--save-dir", default=None, help="Directory for the saves database"
     )
+
+    subparsers.add_parser("packs", help="List bundled content packs")
 
     validate_parser = subparsers.add_parser(
         "validate-content", help="Validate a content JSON file (or the bundled content)"
     )
     validate_parser.add_argument("--content", default=None)
+    validate_parser.add_argument(
+        "--pack", default="classic", help="Bundled content pack (default: classic)"
+    )
     return parser
 
 
@@ -76,8 +95,8 @@ def _save_dir(value: str | None) -> Path:
     return Path(value).expanduser() if value else DEFAULT_SAVE_DIR
 
 
-def _load_content(path: str | None) -> GameContent:
-    return load_bundled_content() if path is None else load_content(path)
+def _load_content(path: str | None, pack: str = "classic") -> GameContent:
+    return load_content(path) if path is not None else load_bundled_content(pack)
 
 
 # ---------------------------------------------------------------------- rendering
@@ -442,7 +461,7 @@ def run_play(
 
 # ---------------------------------------------------------------------- commands
 def _cmd_play(args: argparse.Namespace, console: Console) -> int:
-    content = _load_content(args.content)
+    content = _load_content(args.content, args.pack)
     repo_path = _save_dir(args.save_dir) / "saves.db"
     with SaveRepository(repo_path) as repo:
         if args.load:
@@ -490,7 +509,7 @@ def _cmd_slots(args: argparse.Namespace, console: Console) -> int:
 
 
 def _cmd_inspect(args: argparse.Namespace, console: Console) -> int:
-    content = _load_content(args.content)
+    content = _load_content(args.content, args.pack)
     repo_path = _save_dir(args.save_dir) / "saves.db"
     with SaveRepository(repo_path) as repo:
         try:
@@ -510,7 +529,7 @@ def _cmd_inspect(args: argparse.Namespace, console: Console) -> int:
 
 
 def _cmd_leaderboard(args: argparse.Namespace, console: Console) -> int:
-    content = load_bundled_content()
+    content = _load_content(None, args.pack)
     repo_path = _save_dir(args.save_dir) / "saves.db"
     with SaveRepository(repo_path) as repo:
         entries = repo.leaderboard(seed=args.seed, limit=args.limit)
@@ -548,8 +567,33 @@ def _cmd_leaderboard(args: argparse.Namespace, console: Console) -> int:
     return 0
 
 
+def _cmd_packs(console: Console) -> int:
+    table = Table(title="Bundled content packs", header_style="bold magenta")
+    table.add_column("Pack")
+    table.add_column("Title")
+    table.add_column("Nights", justify="right")
+    table.add_column("Events", justify="right")
+    table.add_column("Debt", justify="right")
+    table.add_column("Enemies", justify="right")
+    table.add_column("Achievements", justify="right")
+    for name in bundled_pack_names():
+        content = load_bundled_content(name)
+        config = content.config
+        table.add_row(
+            name,
+            escape(content.title),
+            str(config.max_nights),
+            str(len(content.events)),
+            str(config.debt),
+            str(len(content.enemies)),
+            str(len(content.achievements)),
+        )
+    console.print(table)
+    return 0
+
+
 def _cmd_validate_content(args: argparse.Namespace, console: Console) -> int:
-    content = _load_content(args.content)
+    content = _load_content(args.content, args.pack)
     console.print(
         f"[green]Content OK:[/green] {len(content.events)} events, "
         f"{len(content.items)} items, {len(content.enemies)} enemies "
@@ -571,6 +615,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _cmd_inspect(args, console)
         if args.command == "leaderboard":
             return _cmd_leaderboard(args, console)
+        if args.command == "packs":
+            return _cmd_packs(console)
         if args.command == "validate-content":
             return _cmd_validate_content(args, console)
     except ContentError as exc:

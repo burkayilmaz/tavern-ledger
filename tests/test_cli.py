@@ -290,6 +290,56 @@ def test_help_command_inside_game(tmp_path: Path) -> None:
     assert "load [slot]" in result.stdout
 
 
+def test_packs_command_lists_bundled_packs(tmp_path: Path) -> None:
+    result = run_cli("packs")
+    assert result.returncode == 0, result.stderr
+    assert "classic" in result.stdout
+    assert "frostfair" in result.stdout
+    assert "Tavern Ledger:" in result.stdout
+    assert "The Frost Fair" in result.stdout
+
+
+def test_play_frostfair_pack_and_save_load(tmp_path: Path) -> None:
+    result = run_cli(
+        "play",
+        "--pack",
+        "frostfair",
+        "--seed",
+        "42",
+        "--save-dir",
+        str(tmp_path),
+        input_text="status\nquit\n",
+    )
+    assert result.returncode == 0, result.stderr
+    output = result.stdout
+    assert "Tavern Ledger: The Frost Fair" in output
+    assert "Night 1/5" in output
+    assert "Goal: 140g" in output
+    assert "Spiced Cocoa" in output
+
+    content = load_bundled_content("frostfair")
+    with SaveRepository(tmp_path / "saves.db") as repo:
+        saved = repo.load_game("autosave", content)
+    assert saved.state.seed == 42
+    assert saved.state.night == 1
+    assert saved.state.phase == "event"
+    assert saved.event is not None
+    assert saved.event.id in {event.id for event in content.events}
+
+
+def test_validate_content_frostfair_pack() -> None:
+    result = run_cli("validate-content", "--pack", "frostfair")
+    assert result.returncode == 0
+    assert (
+        "Content OK: 12 events, 7 items, 2 enemies (Tavern Ledger: The Frost Fair v3)"
+        in result.stdout
+    )
+
+    unknown = run_cli("play", "--pack", "unknown", "--save-dir", "/tmp/unused")
+    assert unknown.returncode == 1
+    assert "Unknown bundled pack 'unknown'" in unknown.stdout
+
+
 def test_version_flag() -> None:
     result = run_cli("--version")
     assert result.returncode == 0

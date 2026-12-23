@@ -502,6 +502,15 @@ def test_victory_endings_depend_on_reputation_and_gold() -> None:
     assert resolve_victory_outcome(CONTENT, gold=500, reputation=12) == "tavern_legend"
 
 
+def test_frostfair_pack_uses_its_own_ending_thresholds() -> None:
+    frostfair = load_bundled_content("frostfair")
+    # Frost Fair: debt 140, legend_reputation 19, golden_margin 10 (threshold 150)
+    assert resolve_victory_outcome(frostfair, gold=141, reputation=10) == "debt_paid"
+    assert resolve_victory_outcome(frostfair, gold=150, reputation=18) == "golden_taproom"
+    assert resolve_victory_outcome(frostfair, gold=150, reputation=19) == "tavern_legend"
+    assert resolve_victory_outcome(frostfair, gold=140, reputation=19) == "tavern_legend"
+
+
 def test_legend_ending_unlocks_achievements() -> None:
     game = new_game()
     game.state.player.gold = CONTENT.config.debt - 5

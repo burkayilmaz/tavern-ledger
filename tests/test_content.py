@@ -8,6 +8,7 @@ import pytest
 
 from tavern_ledger.content import (
     ContentError,
+    bundled_pack_names,
     load_bundled_content,
     load_content,
     parse_content,
@@ -41,6 +42,63 @@ def test_bundled_content_loads_and_is_well_formed() -> None:
     assert content.event_by_id("rowdy_mercenary").choices[0].combat == "rowdy_patron"
     assert content.items["bandage"].heal == 8
     assert content.enemies["rival_enforcer"].gold_reward == 35
+
+
+def test_frostfair_pack_loads_and_validates() -> None:
+    assert bundled_pack_names() == ("classic", "frostfair")
+
+    content = load_bundled_content("frostfair")
+
+    assert content.title == "Tavern Ledger: The Frost Fair"
+    assert content.version == 3
+    assert content.config.max_nights == 5
+    assert content.config.events_per_night == 2
+    assert content.config.debt == 140
+    assert content.config.legend_reputation == 19
+    assert content.config.golden_margin == 10
+    assert len(content.events) == 12
+    assert len(content.items) == 7
+    assert len(content.enemies) == 2
+    assert len(content.statuses) == 3
+    assert len(content.endings) == 5
+    assert len(content.achievements) == 6
+    assert content.endings["tavern_legend"].title == "Hero of the Frost Fair"
+    assert "snow_goblin" in content.enemies
+    assert "ice_thug" in content.enemies
+    assert "cocoa" in content.items
+    assert "lantern_keeper" in content.achievements
+    assert content.config.starting_inventory == {
+        "mulled_wine": 2,
+        "stew": 2,
+        "cocoa": 2,
+        "firewood": 2,
+        "bandage": 1,
+    }
+
+
+def test_unknown_bundled_pack_is_rejected() -> None:
+    with pytest.raises(
+        ContentError, match="Unknown bundled pack 'mystery'. Available packs: classic, frostfair"
+    ):
+        load_bundled_content("mystery")
+
+
+def test_config_threshold_overrides_are_validated() -> None:
+    raw = bundled_raw()
+    raw["config"]["legend_reputation"] = 20
+    raw["config"]["golden_margin"] = 45
+    content = parse_content(raw)
+    assert content.config.legend_reputation == 20
+    assert content.config.golden_margin == 45
+
+    raw = bundled_raw()
+    raw["config"]["legend_reputation"] = -1
+    raw["config"]["golden_margin"] = "gold"
+    with pytest.raises(ContentError) as exc_info:
+        parse_content(raw)
+    message = str(exc_info.value)
+    assert "config.legend_reputation must be a non-negative integer" in message
+    assert "config.golden_margin must be a non-negative integer" in message
 
 
 def test_status_effects_load_from_bundled_content() -> None:

@@ -40,7 +40,7 @@ NUMERIC_ACHIEVEMENT_TYPES = frozenset(
 )
 ACHIEVEMENT_CONDITION_KEYS = frozenset({"type", "min", "value"})
 REQUIREMENT_KEYS = frozenset({"items", "gold_min", "reputation_min"})
-CONFIG_KEYS = (
+REQUIRED_CONFIG_KEYS = (
     "max_nights",
     "events_per_night",
     "starting_gold",
@@ -52,6 +52,7 @@ CONFIG_KEYS = (
     "rest_heal",
     "starting_inventory",
 )
+OPTIONAL_CONFIG_KEYS = ("legend_reputation", "golden_margin")
 
 
 class ContentError(ValueError):
@@ -78,11 +79,26 @@ def _loads_strict(text: str) -> Any:
         raise ContentError(f"Invalid content JSON: {exc}") from exc
 
 
-def load_bundled_content() -> GameContent:
-    """Load the content shipped inside the package."""
-    text = resources.files("tavern_ledger").joinpath("data/content.json").read_text(
-        encoding="utf-8"
-    )
+BUNDLED_PACKS: dict[str, str] = {
+    "classic": "data/content.json",
+    "frostfair": "data/packs/frostfair.json",
+}
+
+
+def bundled_pack_names() -> tuple[str, ...]:
+    return tuple(BUNDLED_PACKS)
+
+
+def load_bundled_content(pack: str = "classic") -> GameContent:
+    """Load one of the content packs shipped inside the package."""
+    if pack not in BUNDLED_PACKS:
+        available = ", ".join(BUNDLED_PACKS)
+        raise ContentError(f"Unknown bundled pack '{pack}'. Available packs: {available}")
+    resource = resources.files("tavern_ledger").joinpath(*BUNDLED_PACKS[pack].split("/"))
+    try:
+        text = resource.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ContentError(f"Could not read bundled pack '{pack}': {exc}") from exc
     return parse_content(_loads_strict(text))
 
 
@@ -315,11 +331,13 @@ def _parse_config(raw: Any, errors: list[str], item_ids: set[str]) -> GameConfig
         "player_defense": 0,
         "rest_heal": 0,
         "starting_inventory": {},
+        "legend_reputation": 12,
+        "golden_margin": 80,
     }
     if not isinstance(raw, dict):
         errors.append("config must be an object")
         raw = {}
-    missing = [key for key in CONFIG_KEYS if key not in raw]
+    missing = [key for key in REQUIRED_CONFIG_KEYS if key not in raw]
     if missing:
         errors.append(f"config missing keys: {missing}")
     values = {**defaults, **raw}
@@ -334,6 +352,8 @@ def _parse_config(raw: Any, errors: list[str], item_ids: set[str]) -> GameConfig
         "player_attack",
         "player_defense",
         "rest_heal",
+        "legend_reputation",
+        "golden_margin",
     ):
         value = values[key]
         if not _is_int(value) or value < 0:
@@ -365,6 +385,8 @@ def _parse_config(raw: Any, errors: list[str], item_ids: set[str]) -> GameConfig
         player_defense=counts["player_defense"],
         rest_heal=counts["rest_heal"],
         starting_inventory=inventory,
+        legend_reputation=counts["legend_reputation"],
+        golden_margin=counts["golden_margin"],
     )
 
 
