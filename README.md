@@ -28,9 +28,14 @@ Seed: 42  •  Type 'help' for commands.
  [1]  Let her play for tips
  [2]  Ask for a rowdy drinking song
  [3]  Ask her to play one quiet tune
-> 1
-  Her gentle ballads draw a crowd, and the tip jar fills quickly.
-  Effects: Gold +10, Reputation +2
+> 3
+  The room settles into a warm hush, and you feel a spark of inspiration for the
+  nights ahead. A few guests leave extra coins under their glasses.
+  Effects: Gold +5, Reputation +1, +Inspired (2)
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ Night 1/7  •  Goal: 220g  •  Gold: 45g  •  HP: 32/32  •  Reputation: 1       │
+│ Statuses: Inspired (2)                                                       │
+╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 
 - Each night has two encounters drawn from a weighted deck of **16 tavern events**.
@@ -38,6 +43,10 @@ Seed: 42  •  Type 'help' for commands.
   earns gold/reputation.
 - Some choices trigger **turn-based combat** (3 enemies) with attack, defend, use item and
   flee actions.
+- **Status effects** add buffs and debuffs for a number of encounters: `Inspired`
+  (+2 attack), `Steady` (+2 defense), `Tipsy` (+1 attack / -1 defense) and `Bruised`
+  (-1 defense). They modify your effective combat stats and tick down as encounters end;
+  the healer can remove `Bruised` and `Tipsy`.
 - At the end of each night you rest and recover HP. Reach **220 gold** any time to pay off
   the deed and win early. If your HP hits 0, or Night 7 ends below the debt, you lose.
 - Everything is deterministic for a given `--seed`, so a run can be replayed exactly.
@@ -81,7 +90,7 @@ Saves live in `~/.tavern-ledger/saves.db` by default (override with `--save-dir`
 `TAVERN_LEDGER_SAVE_DIR` environment variable).
 
 A simple heuristic (pick the best immediate value, fight or heal when needed) wins with
-seed `42` on Night 6 with 227 gold and 15 HP — try to beat that.
+seed `42` on Night 6 with 227 gold and 17 HP — try to beat that.
 
 ## Content-driven design
 
@@ -113,9 +122,11 @@ validated at load time before a game starts:
 }
 ```
 
-The validator rejects unknown items/enemies, malformed effects, duplicate ids, too few
-events for the configured game length, and events with **no unconditional choice** (so a
-player can never get soft-locked).
+Effects can also add or remove statuses (e.g. `"add_statuses": ["inspired"]`), and the
+top-level `statuses` object defines each status's modifiers and duration. The validator
+rejects unknown items/enemies/statuses, malformed effects, duplicate ids, conflicting
+add/remove status lists, too few events for the configured game length, and events with
+**no unconditional choice** (so a player can never get soft-locked).
 
 ## Architecture
 
@@ -133,9 +144,9 @@ flowchart LR
 | Module | Responsibility |
 |---|---|
 | `content.py` + `models.py` | Load JSON strictly (duplicate keys rejected), validate all references and build immutable dataclasses |
-| `state.py` | Serializable `PlayerState`, `CombatState`, `GameState` with strict `from_dict` validation |
-| `engine.py` | Deterministic event deck, requirement checks, effects, combat math, night rest/win/lose rules |
-| `persistence.py` | SQLite save slots (`schema_version`, timestamps), JSON payloads with full RNG state, summary listing |
+| `state.py` | Serializable `PlayerState`, `CombatState`, `GameState` (including active statuses) with strict `from_dict` validation |
+| `engine.py` | Deterministic event deck, requirement checks, effects, status effect ticks, combat math, night rest/win/lose rules |
+| `persistence.py` | SQLite save slots (`schema_version` 2, timestamps), JSON payloads with full RNG state, v1→v2 read-time migration |
 | `cli.py` | Rich terminal UI, interactive loop, `play` / `slots` / `inspect` / `validate-content` |
 
 Detailed design notes, formulas and save schema: [`docs/architecture.md`](docs/architecture.md).
@@ -143,23 +154,26 @@ Detailed design notes, formulas and save schema: [`docs/architecture.md`](docs/a
 ## Testing
 
 ```bash
-make test        # 57 pytest tests
+make test        # 74 pytest tests
 make lint        # Ruff
 ```
 
 Coverage:
 
-- **Content (10):** bundled content loads, all error paths aggregated, unknown references,
+- **Content (14):** bundled content loads, all error paths aggregated, unknown
+  item/enemy/status references, status definitions, duplicate/conflicting status effects,
   duplicate JSON keys, too few events, missing unconditional choices.
-- **Engine (20):** deterministic seeds, requirement gating, effect clamping, item
-  add/consume, night progression and rest heal, early victory, final-night defeat, damage
-  formulas, combat actions (attack/defend/use/flee), defeat, save-dict round-trip.
-- **Persistence (18):** SQLite round-trip, mid-combat RNG continuation, autosave overwrite,
-  slot summary/listing/delete, invalid slot names, schema-version mismatches, corrupted
-  payload handling, non-serializable payloads.
-- **CLI (9):** subprocess smoke tests for play/status/quit, choice autosave, slots,
-  inspect, load + combat actions, save command errors, missing slot errors, content
-  validation, help and version.
+- **Engine (29):** deterministic seeds, requirement gating, effect clamping, item
+  add/consume, status apply/refresh/tick/expiry/removal, effective combat stats, night
+  progression and rest heal, early victory, final-night defeat, damage formulas, combat
+  actions (attack/defend/use/flee), defeat, save-dict round-trip.
+- **Persistence (21):** SQLite round-trip, mid-combat RNG continuation, autosave overwrite,
+  slot summary/listing/delete, invalid slot names, schema-version mismatches, v1→v2
+  migration, missing migration paths, corrupted payload handling, non-serializable
+  payloads.
+- **CLI (10):** subprocess smoke tests for play/status/quit, choice autosave, slots,
+  inspect, status display, load + combat actions, save command errors, missing slot
+  errors, content validation, help and version.
 
 CI (GitHub Actions) runs Ruff, the full test suite and a CLI smoke test on Python 3.11
 and 3.12 for every push and pull request.
@@ -169,15 +183,15 @@ and 3.12 for every push and pull request.
 ```text
 .
 ├── src/tavern_ledger/
-│   ├── data/content.json   # items, enemies, 16 events and balance config
+│   ├── data/content.json   # items, enemies, statuses, 16 events and balance config
 │   ├── models.py           # immutable content dataclasses
 │   ├── content.py          # strict loading + validation
-│   ├── state.py            # serializable game state
-│   ├── engine.py           # deterministic rules, effects, combat, night loop
-│   ├── persistence.py      # versioned SQLite save slots
+│   ├── state.py            # serializable game state (incl. statuses)
+│   ├── engine.py           # deterministic rules, effects, statuses, combat, night loop
+│   ├── persistence.py      # versioned SQLite save slots + migrations
 │   ├── cli.py              # Rich terminal interface + argparse commands
 │   └── __main__.py         # python -m tavern_ledger
-├── tests/                  # 57 pytest tests
+├── tests/                  # 74 pytest tests
 ├── docs/architecture.md    # state machine, formulas, save schema, design decisions
 ├── .github/workflows/ci.yml
 ├── Makefile
@@ -193,8 +207,9 @@ and 3.12 for every push and pull request.
   where it left off.
 - **No soft-locks:** validation guarantees every event has at least one choice with no
   requirements; events are dealt without repeats until the eligible deck runs out.
-- **State validation on load:** corrupted, renamed or future-schema saves produce clear
-  errors instead of crashing the CLI.
+- **State validation + migrations on load:** corrupted, renamed or future-schema saves
+  produce clear errors; older v1 saves are migrated in memory to schema v2 (empty status
+  map) without touching the legacy row.
 - **Small, dependency-light stack:** only `rich` beyond the standard library; SQLite comes
   from Python's stdlib.
 - **Testable CLI:** the play loop accepts injected input, and subprocess tests cover the
@@ -202,10 +217,9 @@ and 3.12 for every push and pull request.
 
 ## Next steps
 
-- Add status effects (tipsy, inspired, bruised) and multiple endings.
+- Add multiple endings and achievements with a per-seed local leaderboard.
 - Expand content packs and add a small modding guide.
 - Add optional Textual TUI or web demo on top of the same engine.
-- Add achievements and per-seed leaderboard (local JSON).
 
 ## License
 
