@@ -51,7 +51,7 @@ def test_new_game_initial_state() -> None:
     assert game.event is not None
     assert game.state.current_event_id in {event.id for event in CONTENT.events}
     assert game.state.current_event_id in game.state.used_events
-    assert any("pay off 260 gold" in message for message in game.state.messages)
+    assert any("pay off 220 gold" in message for message in game.state.messages)
 
 
 def test_new_game_rejects_non_integer_seed() -> None:
@@ -199,7 +199,7 @@ def test_defeat_on_final_night_when_debt_is_unpaid() -> None:
     assert game.state.is_over()
     assert game.state.current_event_id is None
     assert any("landlord takes the deed" in message for message in messages)
-    assert any("257 gold short" in message for message in messages)
+    assert any("217 gold short" in message for message in messages)
 
 
 def test_damage_formulas() -> None:

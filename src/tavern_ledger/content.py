@@ -397,6 +397,8 @@ def _parse_events(
         choices = _parse_choices(
             data.get("choices"), prefix, errors, item_ids, enemy_ids
         )
+        if choices and not any(choice.requirements.is_empty() for choice in choices):
+            errors.append(f"{prefix} must have at least one choice with no requirements")
         events.append(
             Event(
                 id=event_id,

@@ -82,6 +82,16 @@ def test_parse_content_requires_enough_events_for_the_game_length() -> None:
         parse_content(raw)
 
 
+def test_parse_content_requires_an_unconditional_choice_per_event() -> None:
+    raw = bundled_raw()
+    event = next(item for item in raw["events"] if item["id"] == "thirsty_traveler")
+    for choice in event["choices"]:
+        choice["requirements"] = {"gold_min": 1}
+
+    with pytest.raises(ContentError, match="at least one choice with no requirements"):
+        parse_content(raw)
+
+
 def test_parse_content_validates_config_and_event_fields() -> None:
     raw = bundled_raw()
     raw["config"]["starting_hp"] = 999

@@ -7,7 +7,7 @@
     "max_nights": 7,
     "events_per_night": 2,
     "starting_gold": 40,
-    "debt": 260,
+    "debt": 220,
     "starting_hp": 32,
     "max_hp": 32,
     "player_attack": 6,
@@ -506,6 +506,11 @@
           "result": "The guest is surprised by the kindness and quietly leaves a few coins on the way out.",
           "requirements": {"items": {"stew": 1}},
           "effects": {"gold": 12, "reputation": 1, "consume": {"stew": 1}}
+        },
+        {
+          "label": "Apologize for the empty pantry",
+          "result": "The guest raises an eyebrow, finishes a glass of water, and leaves without a tip.",
+          "effects": {}
         }
       ]
     },
