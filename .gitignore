@@ -1,0 +1,24 @@
+# Environment
+.env
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.Python
+
+# Game saves & tooling
+saves/
+*.db
+.pytest_cache/
+.coverage
+htmlcov/
+.ruff_cache/
+.mypy_cache/
+build/
+dist/
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/
