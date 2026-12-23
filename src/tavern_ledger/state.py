@@ -110,6 +110,40 @@ class CombatState:
 
 
 @dataclass
+class GameStats:
+    combats_won: int = 0
+    combats_fled: int = 0
+    items_used: int = 0
+    encounters_resolved: int = 0
+    max_gold: int = 0
+
+    def to_dict(self) -> dict[str, int]:
+        return {
+            "combats_won": self.combats_won,
+            "combats_fled": self.combats_fled,
+            "items_used": self.items_used,
+            "encounters_resolved": self.encounters_resolved,
+            "max_gold": self.max_gold,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Any) -> GameStats:
+        if data is None:
+            return cls()
+        if not isinstance(data, dict):
+            raise StateError("stats must be an object")
+        return cls(
+            combats_won=_as_int(data.get("combats_won", 0), "stats.combats_won", 0),
+            combats_fled=_as_int(data.get("combats_fled", 0), "stats.combats_fled", 0),
+            items_used=_as_int(data.get("items_used", 0), "stats.items_used", 0),
+            encounters_resolved=_as_int(
+                data.get("encounters_resolved", 0), "stats.encounters_resolved", 0
+            ),
+            max_gold=_as_int(data.get("max_gold", 0), "stats.max_gold", 0),
+        )
+
+
+@dataclass
 class GameState:
     seed: int
     night: int
@@ -120,6 +154,8 @@ class GameState:
     current_event_id: str | None
     combat: CombatState | None
     statuses: dict[str, int] = field(default_factory=dict)
+    stats: GameStats = field(default_factory=GameStats)
+    achievements: list[str] = field(default_factory=list)
     used_events: list[str] = field(default_factory=list)
     messages: list[str] = field(default_factory=list)
 
@@ -137,6 +173,8 @@ class GameState:
             "current_event_id": self.current_event_id,
             "combat": self.combat.to_dict() if self.combat else None,
             "statuses": dict(self.statuses),
+            "stats": self.stats.to_dict(),
+            "achievements": list(self.achievements),
             "used_events": list(self.used_events),
             "messages": list(self.messages),
         }
@@ -175,6 +213,13 @@ class GameState:
             if not isinstance(status_id, str) or not status_id:
                 raise StateError("statuses keys must be non-empty strings")
             statuses[status_id] = _as_int(remaining, f"statuses.{status_id}", 1)
+        raw_achievements = data.get("achievements", [])
+        if not isinstance(raw_achievements, list) or not all(
+            isinstance(achievement, str) and achievement for achievement in raw_achievements
+        ):
+            raise StateError("achievements must be a list of strings")
+        if len(set(raw_achievements)) != len(raw_achievements):
+            raise StateError("achievements must not contain duplicates")
         combat_data = data.get("combat")
         combat = CombatState.from_dict(combat_data) if combat_data is not None else None
         if phase == "combat" and combat is None:
@@ -195,6 +240,8 @@ class GameState:
             current_event_id=current_event_id,
             combat=combat,
             statuses=statuses,
+            stats=GameStats.from_dict(data.get("stats")),
+            achievements=list(raw_achievements),
             used_events=used_events,
             messages=messages,
         )

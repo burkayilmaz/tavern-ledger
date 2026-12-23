@@ -8,10 +8,12 @@ from tavern_ledger.content import load_bundled_content
 from tavern_ledger.engine import (
     ActionError,
     TavernGame,
+    calculate_score,
     compute_enemy_damage,
     compute_player_damage,
+    resolve_victory_outcome,
 )
-from tavern_ledger.state import StateError
+from tavern_ledger.state import GameStats, StateError
 
 CONTENT = load_bundled_content()
 
@@ -49,6 +51,8 @@ def test_new_game_initial_state() -> None:
         "herbs": 1,
     }
     assert game.state.statuses == {}
+    assert game.state.achievements == []
+    assert game.state.stats == GameStats(max_gold=40)
     assert game.event is not None
     assert game.state.current_event_id in {event.id for event in CONTENT.events}
     assert game.state.current_event_id in game.state.used_events
@@ -488,6 +492,195 @@ def test_legacy_payload_without_statuses_defaults_to_empty() -> None:
 
     assert restored.state.statuses == {}
     assert restored.state.to_dict() == game.state.to_dict()
+
+
+def test_victory_endings_depend_on_reputation_and_gold() -> None:
+    assert resolve_victory_outcome(CONTENT, gold=220, reputation=0) == "debt_paid"
+    assert resolve_victory_outcome(CONTENT, gold=220, reputation=12) == "tavern_legend"
+    assert resolve_victory_outcome(CONTENT, gold=300, reputation=0) == "golden_taproom"
+    # High reputation takes priority when both endings qualify
+    assert resolve_victory_outcome(CONTENT, gold=500, reputation=12) == "tavern_legend"
+
+
+def test_legend_ending_unlocks_achievements() -> None:
+    game = new_game()
+    game.state.player.gold = CONTENT.config.debt - 5
+    game.state.player.reputation = 12
+    game.state.player.inventory = {"ale": 1}
+    force_event(game, "old_regular")
+
+    messages = game.choose(0)  # +6 gold, +2 reputation -> 221 gold, 14 rep
+
+    assert game.state.phase == "victory"
+    assert game.state.outcome == "tavern_legend"
+    assert any("Legend of the Lane" in message for message in messages)
+    assert set(game.state.achievements) >= {
+        "crowd_favorite",
+        "deep_pockets",
+        "freeholder",
+        "legend_of_the_lane",
+    }
+    assert any("Achievement unlocked: Legend of the Lane!" in m for m in messages)
+
+
+def test_golden_taproom_ending_unlocks_golden_age() -> None:
+    game = new_game()
+    game.state.player.gold = CONTENT.config.debt + 74  # +6 -> debt + 80
+    game.state.player.reputation = 0
+    game.state.player.inventory = {"ale": 1}
+    force_event(game, "old_regular")
+
+    messages = game.choose(0)
+
+    assert game.state.phase == "victory"
+    assert game.state.outcome == "golden_taproom"
+    assert any("The Golden Taproom" in message for message in messages)
+    assert "golden_age" in game.state.achievements
+    assert "freeholder" in game.state.achievements
+    assert "legend_of_the_lane" not in game.state.achievements
+
+
+def test_stats_track_encounters_gold_and_achievements() -> None:
+    game = new_game()
+    force_event(game, "old_regular")
+    game.state.player.inventory = {"ale": 1}
+    game.choose(0)  # +6 gold, +2 reputation
+
+    assert game.state.stats.encounters_resolved == 1
+    assert game.state.stats.max_gold == 46
+    assert "deep_pockets" not in game.state.achievements
+
+    game.state.player.reputation = 9
+    force_event(game, "thirsty_traveler")
+    messages = game.choose(2)  # +1 reputation -> 10, unlocks Crowd Favorite
+    assert "crowd_favorite" in game.state.achievements
+    assert any("Achievement unlocked: Crowd Favorite!" in m for m in messages)
+
+    game.state.stats.encounters_resolved = 4
+    force_event(game, "quiet_evening")
+    messages = game.choose(2)  # 5th resolved encounter
+    assert game.state.stats.encounters_resolved == 5
+    assert "seasoned_keeper" in game.state.achievements
+
+
+def test_combat_achievements_unlock_only_once() -> None:
+    game = new_game(seed=5)
+    force_event(game, "rowdy_mercenary")
+    game.choose(0)
+    first_battle_messages: list[str] = []
+    for _ in range(20):
+        if game.state.phase != "combat":
+            break
+        first_battle_messages.extend(game.attack())
+
+    assert game.state.stats.combats_won == 1
+    assert "first_brawl" in game.state.achievements
+    assert sum(
+        "Achievement unlocked: Bouncer!" in message for message in first_battle_messages
+    ) == 1
+
+    force_event(game, "rowdy_mercenary")
+    game.choose(0)
+    second_battle_messages: list[str] = []
+    for _ in range(20):
+        if game.state.phase != "combat":
+            break
+        second_battle_messages.extend(game.attack())
+
+    assert game.state.stats.combats_won == 2
+    assert game.state.achievements.count("first_brawl") == 1
+    assert all(
+        "Achievement unlocked: Bouncer!" not in message
+        for message in second_battle_messages
+    )
+
+
+def test_flee_and_item_achievements() -> None:
+    game = new_game(seed=3)
+    force_event(game, "rowdy_mercenary")
+    game.choose(0)
+    messages = game.flee()
+    assert game.state.stats.combats_fled == 1
+    assert "discretion" in game.state.achievements
+    assert any("Achievement unlocked: Discretion Is Valor!" in m for m in messages)
+
+    game = new_game(seed=3)
+    force_event(game, "rowdy_mercenary")
+    game.choose(0)
+    game.state.player.hp = 5
+    game.state.player.inventory = {"bandage": 3}
+    for _ in range(3):
+        messages = game.use_item("bandage")
+    assert game.state.stats.items_used == 3
+    assert "bandage" not in game.state.player.inventory
+    assert "field_medic" in game.state.achievements
+    assert any("Achievement unlocked: Field Medic!" in m for m in messages)
+
+
+def test_calculate_score_victory_and_defeat() -> None:
+    game = new_game()
+    game.state.stats = GameStats(
+        combats_won=1, combats_fled=0, items_used=0, encounters_resolved=10, max_gold=300
+    )
+    game.state.phase = "victory"
+    game.state.outcome = "debt_paid"
+    game.state.night = 6
+    game.state.player.gold = CONTENT.config.debt + 1
+    game.state.player.reputation = 2
+    # 221 + 25*2 + 25*1 + 500 + 100*(7-6)
+    assert calculate_score(game.state, CONTENT.config) == 896
+
+    game.state.phase = "defeat"
+    game.state.outcome = "debt_unpaid"
+    game.state.player.gold = 100
+    game.state.player.reputation = 4
+    game.state.stats.combats_won = 2
+    # 100 + 25*4 + 25*2
+    assert calculate_score(game.state, CONTENT.config) == 250
+
+
+def test_stats_and_achievements_roundtrip_and_defaults() -> None:
+    game = new_game(seed=9)
+    game.state.stats = GameStats(
+        combats_won=2,
+        combats_fled=1,
+        items_used=3,
+        encounters_resolved=6,
+        max_gold=180,
+    )
+    game.state.achievements = ["first_brawl", "field_medic"]
+    payload = json.loads(json.dumps(game.to_save_dict()))
+
+    restored = TavernGame.from_save_dict(CONTENT, payload)
+    assert restored.state.stats == game.state.stats
+    assert restored.state.achievements == ["first_brawl", "field_medic"]
+    assert restored.state.to_dict() == game.state.to_dict()
+
+    legacy = game.to_save_dict()
+    legacy["state"].pop("stats")
+    legacy["state"].pop("achievements")
+    restored_legacy = TavernGame.from_save_dict(CONTENT, legacy)
+    assert restored_legacy.state.stats == GameStats()
+    assert restored_legacy.state.achievements == []
+
+
+def test_from_save_dict_rejects_unknown_achievement_and_ending() -> None:
+    payload = new_game(seed=1).to_save_dict()
+    payload["state"]["achievements"] = ["not_a_real_achievement"]
+    with pytest.raises(StateError, match="unknown achievement"):
+        TavernGame.from_save_dict(CONTENT, payload)
+
+    payload = new_game(seed=1).to_save_dict()
+    payload["state"]["phase"] = "victory"
+    payload["state"]["outcome"] = "mystery_ending"
+    payload["state"]["combat"] = None
+    with pytest.raises(StateError, match="unknown ending 'mystery_ending'"):
+        TavernGame.from_save_dict(CONTENT, payload)
+
+    payload = new_game(seed=1).to_save_dict()
+    payload["state"]["achievements"] = ["first_brawl", "first_brawl"]
+    with pytest.raises(StateError, match="must not contain duplicates"):
+        TavernGame.from_save_dict(CONTENT, payload)
 
 
 def test_from_save_dict_rejects_corrupt_payloads() -> None:

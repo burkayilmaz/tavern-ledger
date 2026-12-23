@@ -5,14 +5,39 @@ from __future__ import annotations
 import random
 from typing import Any
 
-from tavern_ledger.models import Choice, Effects, Enemy, Event, GameContent, Requirements
-from tavern_ledger.state import CombatState, GameState, PlayerState, StateError
+from tavern_ledger.models import (
+    Choice,
+    Effects,
+    Enemy,
+    Event,
+    GameConfig,
+    GameContent,
+    Requirements,
+)
+from tavern_ledger.state import CombatState, GameState, GameStats, PlayerState, StateError
 
 MAX_STORED_MESSAGES = 40
 
 
 class ActionError(RuntimeError):
     """Raised when the player attempts an action that is not allowed right now."""
+
+
+def resolve_victory_outcome(content: GameContent, gold: int, reputation: int) -> str:
+    """Pick the victory ending id from final gold and reputation."""
+    if "tavern_legend" in content.endings and reputation >= 12:
+        return "tavern_legend"
+    if "golden_taproom" in content.endings and gold >= content.config.debt + 80:
+        return "golden_taproom"
+    return "debt_paid"
+
+
+def calculate_score(state: GameState, config: GameConfig) -> int:
+    """Deterministic run score used by the local leaderboard."""
+    score = state.player.gold + 25 * state.player.reputation + 25 * state.stats.combats_won
+    if state.phase == "victory":
+        score += 500 + 100 * max(0, config.max_nights - state.night)
+    return score
 
 
 def compute_player_damage(
@@ -70,6 +95,9 @@ class TavernGame:
             player=player,
             current_event_id=None,
             combat=None,
+            statuses={},
+            stats=GameStats(max_gold=config.starting_gold),
+            achievements=[],
             used_events=[],
             messages=[],
         )
@@ -117,6 +145,13 @@ class TavernGame:
         for status_id in state.statuses:
             if status_id not in content.statuses:
                 raise StateError(f"statuses reference unknown status '{status_id}'")
+        for achievement_id in state.achievements:
+            if achievement_id not in content.achievements:
+                raise StateError(
+                    f"achievements reference unknown achievement '{achievement_id}'"
+                )
+        if state.outcome is not None and state.outcome not in content.endings:
+            raise StateError(f"outcome references unknown ending '{state.outcome}'")
         return cls(content, state, rng)
 
     def to_save_dict(self) -> dict[str, Any]:
@@ -241,6 +276,7 @@ class TavernGame:
             delta = player.gold - before
             if delta:
                 parts.append(f"Gold {'+' if delta >= 0 else ''}{delta}")
+            self.state.stats.max_gold = max(self.state.stats.max_gold, player.gold)
         if effects.reputation:
             before = player.reputation
             player.reputation = max(0, player.reputation + effects.reputation)
@@ -309,7 +345,7 @@ class TavernGame:
             )
             self.state.phase = "combat"
             self._emit(messages, f"{enemy.name} steps forward. Prepare for a fight!")
-            return messages
+            return self._finish_action(messages)
 
         self._emit(messages, choice.result)
         fresh_statuses = self._apply_effects(choice.effects, messages)
@@ -317,7 +353,7 @@ class TavernGame:
             self._set_defeat(messages, "defeated")
         else:
             self._advance_encounter(messages, fresh_statuses)
-        return messages
+        return self._finish_action(messages)
 
     def _tick_statuses(self, messages: list[str], fresh_statuses: set[str]) -> None:
         for status_id in sorted(self.state.statuses):
@@ -338,14 +374,20 @@ class TavernGame:
         if self.state.is_over():
             return
         cfg = self.config
+        self.state.stats.encounters_resolved += 1
         if self.state.player.gold >= cfg.debt:
             self.state.phase = "victory"
-            self.state.outcome = "debt_paid"
+            outcome = resolve_victory_outcome(
+                self.content, self.state.player.gold, self.state.player.reputation
+            )
+            self.state.outcome = outcome
+            ending = self.content.endings.get(outcome)
+            ending_title = ending.title if ending is not None else "The Deed Is Yours"
             self.state.combat = None
             self.state.current_event_id = None
             self._emit(
                 messages,
-                f"You count out {cfg.debt} gold and pay off the deed. The tavern is yours!",
+                f"You count out {cfg.debt} gold and pay off the deed. {ending_title}!",
             )
             return
 
@@ -386,6 +428,45 @@ class TavernGame:
             "The room spins and everything goes dark. Your tavern story ends here.",
         )
 
+    def _achievement_met(self, achievement_id: str) -> bool:
+        achievement = self.content.achievements[achievement_id]
+        condition = achievement.condition
+        stats = self.state.stats
+        if condition.type == "combats_won":
+            return stats.combats_won >= (condition.min or 0)
+        if condition.type == "combats_fled":
+            return stats.combats_fled >= (condition.min or 0)
+        if condition.type == "items_used":
+            return stats.items_used >= (condition.min or 0)
+        if condition.type == "reputation":
+            return self.state.player.reputation >= (condition.min or 0)
+        if condition.type == "max_gold":
+            return stats.max_gold >= (condition.min or 0)
+        if condition.type == "encounters_resolved":
+            return stats.encounters_resolved >= (condition.min or 0)
+        if condition.type == "victory":
+            return self.state.phase == "victory"
+        if condition.type == "outcome":
+            return self.state.outcome == condition.value
+        return False
+
+    def _check_achievements(self, messages: list[str]) -> list[str]:
+        unlocked = set(self.state.achievements)
+        newly_unlocked: list[str] = []
+        for achievement_id, achievement in self.content.achievements.items():
+            if achievement_id in unlocked:
+                continue
+            if self._achievement_met(achievement_id):
+                self.state.achievements.append(achievement_id)
+                unlocked.add(achievement_id)
+                newly_unlocked.append(achievement_id)
+                self._emit(messages, f"Achievement unlocked: {achievement.name}!")
+        return newly_unlocked
+
+    def _finish_action(self, messages: list[str]) -> list[str]:
+        self._check_achievements(messages)
+        return messages
+
     # ------------------------------------------------------------------ combat actions
     def _require_combat(self) -> tuple[CombatState, Enemy]:
         if self.state.phase != "combat" or self.state.combat is None:
@@ -405,9 +486,9 @@ class TavernGame:
         self._emit(messages, f"You strike {enemy.name} for {damage} damage.")
         if combat.enemy_hp <= 0:
             self._win_combat(messages)
-            return messages
-        self._enemy_turn(messages, combat, enemy)
-        return messages
+        else:
+            self._enemy_turn(messages, combat, enemy)
+        return self._finish_action(messages)
 
     def defend(self) -> list[str]:
         combat, enemy = self._require_combat()
@@ -415,7 +496,7 @@ class TavernGame:
         combat.guarding = True
         self._emit(messages, "You raise your guard behind the bar.")
         self._enemy_turn(messages, combat, enemy)
-        return messages
+        return self._finish_action(messages)
 
     def use_item(self, item_id: str) -> list[str]:
         combat, enemy = self._require_combat()
@@ -435,9 +516,10 @@ class TavernGame:
         before_hp = self.state.player.hp
         self.state.player.hp = min(self.state.player.max_hp, self.state.player.hp + item.heal)
         healed = self.state.player.hp - before_hp
+        self.state.stats.items_used += 1
         self._emit(messages, f"You use {item.name} and recover {healed} HP.")
         self._enemy_turn(messages, combat, enemy)
-        return messages
+        return self._finish_action(messages)
 
     def flee(self) -> list[str]:
         combat, enemy = self._require_combat()
@@ -445,6 +527,7 @@ class TavernGame:
         before = self.state.player.reputation
         self.state.player.reputation = max(0, self.state.player.reputation - 1)
         lost = before - self.state.player.reputation
+        self.state.stats.combats_fled += 1
         suffix = f" Reputation -{lost}." if lost else " Reputation unchanged."
         self._emit(
             messages,
@@ -453,7 +536,7 @@ class TavernGame:
         self.state.combat = None
         self.state.phase = "event"
         self._advance_encounter(messages, set())
-        return messages
+        return self._finish_action(messages)
 
     def _enemy_turn(self, messages: list[str], combat: CombatState, enemy: Enemy) -> None:
         roll = self._rng.randint(0, 1)
@@ -481,6 +564,7 @@ class TavernGame:
         choice = event.choices[combat.choice_index]
         self.state.combat = None
         self.state.phase = "event"
+        self.state.stats.combats_won += 1
         self._emit(messages, f"{enemy.name} yields! You win the brawl.")
         self._emit(messages, choice.result)
         combined = Effects(

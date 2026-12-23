@@ -170,32 +170,50 @@ def render_combat(console: Console, game: TavernGame, content: GameContent) -> N
     console.print(Panel(body, title="Combat", border_style="red"))
 
 
-def render_outcome(console: Console, game: TavernGame) -> None:
+def render_achievements(
+    console: Console, game: TavernGame, content: GameContent
+) -> None:
+    unlocked = set(game.state.achievements)
+    table = Table(
+        title=f"Achievements ({len(unlocked)}/{len(content.achievements)})",
+        header_style="bold magenta",
+    )
+    table.add_column("Status")
+    table.add_column("Name")
+    table.add_column("Description")
+    for achievement_id, achievement in content.achievements.items():
+        if achievement_id in unlocked:
+            status = "[green]unlocked[/green]"
+        else:
+            status = "[dim]locked[/dim]"
+        table.add_row(status, escape(achievement.name), escape(achievement.description))
+    console.print(table)
+
+
+def render_outcome(console: Console, game: TavernGame, content: GameContent) -> None:
     state = game.state
     player = state.player
-    if state.phase == "victory":
-        text = (
-            f"You paid off the {game.config.debt} gold debt on Night {state.night}!\n\n"
-            f"Final gold: [yellow]{player.gold}[/yellow]  •  "
-            f"HP: [red]{player.hp}/{player.max_hp}[/red]  •  "
-            f"Reputation: [cyan]{player.reputation}[/cyan]"
-        )
-        console.print(
-            Panel(
-                text,
-                title="[bold green]Victory — The Deed Is Yours[/bold green]",
-                border_style="green",
-            )
-        )
-    else:
-        if state.outcome == "debt_unpaid":
-            text = (
-                f"The landlord takes the deed on Night {state.night}.\n\n"
-                f"You needed {game.config.debt} gold and finished with {player.gold}."
-            )
-        else:
-            text = "You fell in the line of duty. The tavern needs a new keeper."
-        console.print(Panel(text, title="[bold red]Defeat[/bold red]", border_style="red"))
+    ending = content.endings.get(state.outcome or "")
+    victory = bool(ending.victory) if ending is not None else state.phase == "victory"
+    title = ending.title if ending is not None else "Game Over"
+    text = ending.text if ending is not None else ""
+    if state.phase == "defeat" and state.outcome == "debt_unpaid":
+        text += f"\n\nYou needed {game.config.debt} gold and finished with {player.gold}."
+    body = (
+        f"{escape(text)}\n\n"
+        f"Final gold: [yellow]{player.gold}[/yellow]  •  "
+        f"HP: [red]{player.hp}/{player.max_hp}[/red]  •  "
+        f"Reputation: [cyan]{player.reputation}[/cyan]\n"
+        f"Achievements: [bold]{len(state.achievements)}/{len(content.achievements)}[/bold]"
+    )
+    panel_title = (
+        f"[bold green]Victory — {escape(title)}[/bold green]"
+        if victory
+        else f"[bold red]Defeat — {escape(title)}[/bold red]"
+    )
+    console.print(
+        Panel(body, title=panel_title, border_style="green" if victory else "red")
+    )
 
 
 def render_status(console: Console, game: TavernGame, content: GameContent) -> None:
@@ -204,7 +222,8 @@ def render_status(console: Console, game: TavernGame, content: GameContent) -> N
     console.print(
         f"[dim]Seed: {game.state.seed}  •  "
         f"Encounter {game.state.encounter_index + 1}/{game.config.events_per_night} "
-        "tonight[/dim]"
+        f"tonight  •  Achievements: {len(game.state.achievements)}/"
+        f"{len(content.achievements)}[/dim]"
     )
 
     if game.state.statuses:
@@ -226,7 +245,7 @@ def render_current(console: Console, game: TavernGame, content: GameContent) -> 
     elif game.state.phase == "combat":
         render_combat(console, game, content)
     else:
-        render_outcome(console, game)
+        render_outcome(console, game, content)
 
 
 def _print_messages(console: Console, messages: list[str]) -> None:
@@ -240,6 +259,7 @@ def _show_help(console: Console) -> None:
             "[bold cyan]1..N[/bold cyan]  Choose a numbered option\n"
             "[bold cyan]s[/bold cyan] / status     Show status and inventory\n"
             "[bold cyan]i[/bold cyan] / inventory  Show inventory only\n"
+            "[bold cyan]a[/bold cyan] / achievements Show unlocked achievements\n"
             "[bold cyan]save \\[slot][/bold cyan] Save the game (default: autosave)\n"
             "[bold cyan]load \\[slot][/bold cyan] Load a saved game (default: autosave)\n"
             "[bold cyan]h[/bold cyan] / help       Show this help\n"
@@ -352,6 +372,9 @@ def run_play(
         if token in {"i", "inventory"}:
             render_inventory(console, game, content)
             continue
+        if token in {"a", "achievements"}:
+            render_achievements(console, game, content)
+            continue
         if token == "save" or token.startswith("save "):
             game = _handle_save_load(token, game, repo, content, console)
             continue
@@ -457,6 +480,11 @@ def _cmd_inspect(args: argparse.Namespace, console: Console) -> int:
     render_header(console, game, content)
     render_inventory(console, game, content)
     render_current(console, game, content)
+    console.print(
+        f"[dim]Seed: {game.state.seed}  •  "
+        f"Achievements: {len(game.state.achievements)}/{len(content.achievements)}  •  "
+        f"Statuses: {len(game.state.statuses)}[/dim]"
+    )
     return 0
 
 
