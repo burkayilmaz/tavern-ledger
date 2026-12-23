@@ -34,13 +34,17 @@
 2. **Event choice:** requirements are checked first (items, `gold_min`, `reputation_min`).
    Unavailable choices remain visible in the CLI with the reason. A choice with `combat`
    starts combat instead of applying effects; victory applies enemy rewards + choice effects.
-3. **After an encounter:** if `gold >= debt` → victory; otherwise increment
-   `encounter_index`. When a night's encounters are complete: if `night >= max_nights` →
-   defeat (`debt_unpaid`); else increment night, rest (`hp = min(max_hp, hp + rest_heal)`),
-   reset encounter index and draw the next event.
+3. **After an encounter:** `stats.encounters_resolved` increments; if `gold >= debt` →
+   victory with an ending chosen by `resolve_victory_outcome` (reputation ≥ 12 →
+   `tavern_legend`, gold ≥ debt + 80 → `golden_taproom`, else `debt_paid`); otherwise
+   increment `encounter_index`. When a night's encounters are complete: if
+   `night >= max_nights` → defeat (`debt_unpaid`); else increment night, rest
+   (`hp = min(max_hp, hp + rest_heal)`), reset encounter index and draw the next event.
 4. **Combat turn:** player acts (attack/defend/use item/flee); if the enemy survives it
    counterattacks. Flee costs 1 reputation and ends the encounter without rewards/effects.
    Defeat sets phase `defeat` with outcome `defeated`.
+5. **Achievements:** after each public action (`_finish_action`) conditions are evaluated
+   once; newly unlocked ids are appended to `state.achievements` and logged.
 
 ## Combat formulas
 
@@ -83,6 +87,44 @@ Rules:
   combat panels show effective attack and defense. Effective defense is clamped to 0, so
   stacking debuffs cannot make enemy damage absurdly high.
 
+## Endings, run stats & achievements
+
+### Endings (`content.endings`)
+
+| Ending id | Phase | Condition |
+|---|---|---|
+| `tavern_legend` | victory | reputation ≥ 12 when debt is paid (highest priority) |
+| `golden_taproom` | victory | gold ≥ debt + 80 (300 bundled) |
+| `debt_paid` | victory | fallback victory ending |
+| `debt_unpaid` | defeat | final night completes below the debt |
+| `defeated` | defeat | player HP reaches 0 |
+
+Priority is enforced by `resolve_victory_outcome`; ending titles/texts are rendered
+from content by the CLI. `content.py` requires `debt_paid`, `debt_unpaid` and `defeated` to
+exist; optional endings are used when present.
+
+### Run stats (`GameState.stats`)
+
+`GameStats` counters: `combats_won`, `combats_fled`, `items_used` (successful consumable
+uses in combat), `encounters_resolved`, `max_gold` (highest gold held; initialised to
+starting gold and updated in `_apply_effects`). Stats are serialized with the save.
+
+### Achievements (`content.achievements`)
+
+Each achievement has `name`, `description` and a typed `condition`:
+
+| Condition type | Required field | Meaning |
+|---|---|---|
+| `combats_won`, `combats_fled`, `items_used`, `reputation`, `max_gold`, `encounters_resolved` | `min` ≥ 1 | stat/current value ≥ min |
+| `victory` | none | game is in `victory` phase (any victory ending) |
+| `outcome` | `value` = ending id | game outcome equals that ending |
+
+Validation rejects unknown types, non-positive `min`, unknown ending references and illegal
+extra fields. Conditions are evaluated in content order; an achieved id is appended once
+and emits `Achievement unlocked: <name>!`. Bundled achievements: Bouncer, Discretion Is
+Valor, Field Medic, Crowd Favorite, Deep Pockets, Seasoned Keeper, Freeholder, Legend of
+the Lane, Golden Age.
+
 ## Effects & clamping
 
 | Effect | Behaviour |
@@ -99,7 +141,7 @@ Effect summaries show only actual deltas (e.g., paying 8 gold with 5 gold shows 
 
 ```json
 {
-  "meta": {"title": "Tavern Ledger", "version": 2},
+  "meta": {"title": "Tavern Ledger", "version": 3},
   "config": {
     "max_nights": 7,
     "events_per_night": 2,
@@ -115,6 +157,8 @@ Effect summaries show only actual deltas (e.g., paying 8 gold with 5 gold shows 
   "items": {"<id>": {"name", "description", "kind", "value", "heal?", "attack_bonus?"}},
   "enemies": {"<id>": {"name", "description", "hp", "attack", "defense", "gold_reward?", "reputation_reward?"}},
   "statuses": {"<id>": {"name", "description", "kind", "duration", "attack_modifier", "defense_modifier"}},
+  "endings": {"<id>": {"title", "text", "victory"}},
+  "achievements": {"<id>": {"name", "description", "condition": {"type", "min?", "value?"}}},
   "events": [
     {
       "id": "unique-id",
@@ -152,6 +196,10 @@ Effect summaries show only actual deltas (e.g., paying 8 gold with 5 gold shows 
 - `add_statuses` / `remove_statuses` must be lists of known, non-duplicate status ids and
   cannot contain the same status in both lists for one effect. The `statuses` section is
   optional; content without it is valid as long as no effect references statuses.
+- The `endings` section is required and must define `debt_paid`, `debt_unpaid` and
+  `defeated` with boolean `victory` flags.
+- `achievements` is optional; each condition must use a known type and valid `min`/`value`
+  combination (`outcome.value` must reference a defined ending).
 - Event ids unique; `weight > 0`; `min_night <= max_night`; at least one choice per event.
 - Every event must have at least one choice with **no requirements** (prevents soft-locks).
 - Combat references must exist in `enemies`.
@@ -176,6 +224,11 @@ Effect summaries show only actual deltas (e.g., paying 8 gold with 5 gold shows 
   "current_event_id": "thirsty_traveler",
   "combat": null,
   "statuses": {"inspired": 2},
+  "stats": {
+    "combats_won": 1, "combats_fled": 0, "items_used": 1,
+    "encounters_resolved": 3, "max_gold": 65
+  },
+  "achievements": ["first_brawl"],
   "used_events": ["traveling_bard", "thirsty_traveler"],
   "messages": ["..."]
 }
@@ -194,12 +247,27 @@ CREATE TABLE saves (
     payload TEXT NOT NULL          -- JSON save payload
 );
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE scores (
+    slot TEXT NOT NULL,
+    seed INTEGER NOT NULL,
+    ending_id TEXT NOT NULL,
+    victory INTEGER NOT NULL,
+    nights INTEGER NOT NULL,
+    gold INTEGER NOT NULL,
+    reputation INTEGER NOT NULL,
+    hp INTEGER NOT NULL,
+    score INTEGER NOT NULL,
+    played_at TEXT NOT NULL,
+    PRIMARY KEY (slot, seed)
+);
 ```
 
-- Current save schema version is **2** (v2 added the `statuses` map).
-- `MIGRATIONS = {1: _migrate_v1_to_v2}`; `load_payload` parses JSON, checks version,
-  applies sequential migrations **in memory** until current, then returns the payload.
-  Legacy rows are left untouched; saving the loaded game writes it at v2.
+- Current save schema version is **3**: v2 added `statuses`; v3 added `stats` and
+  `achievements`.
+- `MIGRATIONS = {1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3}`; `load_payload` parses JSON,
+  checks version, applies sequential migrations **in memory** until current, then returns
+  the payload. v1/v2 saves get sensibly defaulted fields (v2→v3 seeds `max_gold` from the
+  current gold). Legacy rows are left untouched; saving the loaded game writes v3.
 - Opening an older database updates `meta.schema_version`; opening a database written by a
   newer version raises `SaveVersionError`. Slots with no migration path (e.g. version 0) are
   rejected with a clear message.
@@ -210,31 +278,52 @@ CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 - Corrupted JSON or invalid state raises `SaveDataError`.
 - Writes use SQLite `ON CONFLICT(slot) DO UPDATE` so autosave overwrites atomically.
 
+### Local leaderboard
+
+- `record_game_score(slot, game)` accepts only finished games (`victory`/`defeat`) and
+  computes the score:
+
+```text
+victory: 500 + 100 * (max_nights - night) + gold + 25 * reputation + 25 * combats_won
+defeat : gold + 25 * reputation + 25 * combats_won
+```
+
+- Upsert on `(slot, seed)` keeps the **best** score (lower scores never overwrite higher
+  ones); playing the same seed in another slot creates a separate entry.
+- `leaderboard(seed=None, limit=10)` orders by `score DESC, nights ASC, played_at ASC,
+  slot ASC`; the CLI maps ending ids to titles from bundled content and supports
+  `--seed` and `--limit`.
+- The CLI records the `autosave` session score automatically when a game ends; loading an
+  already-finished save does not record it again.
+
 ## CLI design
 
 - `play` starts a new seeded game (or loads a slot with `--load`), immediately autosaves,
   then runs `run_play()` which accepts an injectable input function for tests.
 - Rendering is split into small pure-ish helpers: `render_header`, `render_inventory`,
-  `render_event`, `render_combat`, `render_outcome`, `render_status`.
+  `render_event`, `render_combat`, `render_outcome`, `render_status`,
+  `render_achievements`.
 - Dynamic text is escaped with `rich.markup.escape` so content cannot inject markup; help
   text escapes literal brackets (`save \[slot]`).
-- Commands: `play`, `slots`, `inspect`, `validate-content`; content errors and persistence
-  errors return exit code 1 with a readable message.
+- Commands: `play`, `slots`, `inspect`, `leaderboard`, `validate-content`; in-game
+  `status`, `inventory`, `achievements`, `save`, `load`, `help`, `quit`. Content errors and
+  persistence errors return exit code 1 with a readable message.
 
 ## Testing strategy
 
 | File | Count | Focus |
 |---|---:|---|
-| `test_content.py` | 14 | loading, aggregated validation errors, status definitions/references, duplicate keys, soft-lock prevention |
-| `test_engine.py` | 29 | determinism, requirements, clamping, status apply/refresh/tick/expiry/removal, effective stats, night flow, win/lose, combat math & actions, save-dict round-trip |
-| `test_persistence.py` | 21 | round-trip, RNG continuation, slot lifecycle, versioning, v1→v2 migration, corruption |
-| `test_cli.py` | 10 | subprocess CLI flows for play, save/load, combat, status display, slots, inspect, validation |
+| `test_content.py` | 17 | loading, aggregated validation errors, statuses, endings, achievements, duplicate keys, soft-lock prevention |
+| `test_engine.py` | 38 | determinism, requirements, clamping, statuses, endings, stats, achievements, scoring, night flow, win/lose, combat math & actions, save-dict round-trip |
+| `test_persistence.py` | 24 | round-trip, RNG continuation, slot lifecycle, versioning, v1/v2→v3 migrations, leaderboard best-score/filtering, corruption |
+| `test_cli.py` | 13 | subprocess CLI flows for play, save/load, combat, status display, achievements, endings + score recording, leaderboard, slots, inspect, validation |
 
-Total: **74 tests**.
+Total: **92 tests**.
 
 ## Balance notes
 
 With the bundled content (`debt=220`), a simple status-aware greedy policy that fights when
-needed and heals below 12 HP wins about 21 of 30 sampled seeds; seed 42 wins on Night 6
-with 227 gold, 17 HP and one remaining `Steady` encounter. The game stays deterministic per
-seed while allowing multiple viable strategies.
+needed and heals below 12 HP wins about 21 of 30 sampled seeds. Seed 42 wins on Night 6
+with 227 gold, 17 HP, 15 reputation, one remaining `Steady` encounter, the **Legend of the
+Lane** ending, 6 achievements and a leaderboard score of 1302. The game stays deterministic
+per seed while allowing multiple viable strategies.

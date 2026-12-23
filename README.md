@@ -49,6 +49,11 @@ Seed: 42  •  Type 'help' for commands.
   the healer can remove `Bruised` and `Tipsy`.
 - At the end of each night you rest and recover HP. Reach **220 gold** any time to pay off
   the deed and win early. If your HP hits 0, or Night 7 ends below the debt, you lose.
+- **Multiple endings:** paying the debt normally earns *The Deed Is Yours*; finishing with
+  reputation 12+ earns *Legend of the Lane*; finishing with at least 300 gold (debt + 80)
+  earns *The Golden Taproom*. Defeats end in *The Deed Is Lost* or *Last Call*.
+- **Achievements & local leaderboard:** 9 achievements unlock from run stats, and finished
+  runs are recorded to a per-seed local leaderboard.
 - Everything is deterministic for a given `--seed`, so a run can be replayed exactly.
 
 ### Commands inside the game
@@ -56,8 +61,9 @@ Seed: 42  •  Type 'help' for commands.
 | Input | Action |
 |---|---|
 | `1`, `2`, `3`, ... | Pick a numbered choice / combat action |
-| `s` / `status` | Show night, gold, HP, reputation and inventory |
+| `s` / `status` | Show night, gold, HP, reputation, inventory and active effects |
 | `i` / `inventory` | Show inventory only |
+| `a` / `achievements` | Show all achievements and which are unlocked |
 | `save [slot]` | Save to a slot (default: `autosave`) |
 | `load [slot]` | Load a slot without leaving the game |
 | `h` / `help` | Show command help |
@@ -82,6 +88,8 @@ More CLI commands:
 .venv/bin/tavern-ledger play --save-dir ./saves     # custom save directory
 .venv/bin/tavern-ledger slots                       # list saved games
 .venv/bin/tavern-ledger inspect autosave            # preview a save without playing
+.venv/bin/tavern-ledger leaderboard                 # local leaderboard (all seeds)
+.venv/bin/tavern-ledger leaderboard --seed 42       # filter by seed
 .venv/bin/tavern-ledger validate-content            # validate bundled content
 .venv/bin/tavern-ledger validate-content --content my-pack.json
 ```
@@ -89,8 +97,37 @@ More CLI commands:
 Saves live in `~/.tavern-ledger/saves.db` by default (override with `--save-dir` or the
 `TAVERN_LEDGER_SAVE_DIR` environment variable).
 
-A simple heuristic (pick the best immediate value, fight or heal when needed) wins with
-seed `42` on Night 6 with 227 gold and 17 HP — try to beat that.
+A simple status-aware heuristic wins with seed `42` on Night 6 with 227 gold, 15
+reputation, the **Legend of the Lane** ending, 6 achievements and a leaderboard score of
+1302 — try to beat that.
+
+## Endings, achievements & leaderboard
+
+**Victory endings** (checked in order):
+
+| Ending | Condition |
+|---|---|
+| Legend of the Lane | rep ≥ 12 when the debt is paid |
+| The Golden Taproom | gold ≥ debt + 80 (300 with bundled balance) |
+| The Deed Is Yours | any other debt payoff |
+
+**Defeat endings:** The Deed Is Lost (Night 7 ends below the debt) and Last Call (HP reaches 0).
+
+**Achievements (9):** Bouncer (win a brawl), Discretion Is Valor (flee a fight), Field Medic
+(use 3 consumables), Crowd Favorite (reach 10 reputation), Deep Pockets (hold 200 gold),
+Seasoned Keeper (resolve 5 encounters), Freeholder (pay off the debt), Legend of the Lane
+and Golden Age (earn the matching ending). Unlocks are evaluated after every action and
+reported once per run.
+
+**Local leaderboard:** finished runs are stored in the same SQLite database keyed by
+`(slot, seed)` — the best score for a slot/seed is kept. Score formula:
+
+```text
+victory: 500 + 100 * (max_nights - night) + gold + 25 * reputation + 25 * combats_won
+defeat : gold + 25 * reputation + 25 * combats_won
+```
+
+Use `tavern-ledger leaderboard [--seed N] [--limit 10]` to view ranked runs.
 
 ## Content-driven design
 
@@ -144,9 +181,9 @@ flowchart LR
 | Module | Responsibility |
 |---|---|
 | `content.py` + `models.py` | Load JSON strictly (duplicate keys rejected), validate all references and build immutable dataclasses |
-| `state.py` | Serializable `PlayerState`, `CombatState`, `GameState` (including active statuses) with strict `from_dict` validation |
-| `engine.py` | Deterministic event deck, requirement checks, effects, status effect ticks, combat math, night rest/win/lose rules |
-| `persistence.py` | SQLite save slots (`schema_version` 2, timestamps), JSON payloads with full RNG state, v1→v2 read-time migration |
+| `state.py` | Serializable `PlayerState`, `CombatState`, `GameState` (statuses, run stats, achievements) with strict `from_dict` validation |
+| `engine.py` | Deterministic event deck, requirement checks, effects, status effect ticks, combat math, endings, achievements, scoring |
+| `persistence.py` | SQLite save slots (`schema_version` 3), v1→v2→v3 read-time migrations, local per-seed leaderboard |
 | `cli.py` | Rich terminal UI, interactive loop, `play` / `slots` / `inspect` / `validate-content` |
 
 Detailed design notes, formulas and save schema: [`docs/architecture.md`](docs/architecture.md).
@@ -154,25 +191,26 @@ Detailed design notes, formulas and save schema: [`docs/architecture.md`](docs/a
 ## Testing
 
 ```bash
-make test        # 74 pytest tests
+make test        # 92 pytest tests
 make lint        # Ruff
 ```
 
 Coverage:
 
-- **Content (14):** bundled content loads, all error paths aggregated, unknown
-  item/enemy/status references, status definitions, duplicate/conflicting status effects,
-  duplicate JSON keys, too few events, missing unconditional choices.
-- **Engine (29):** deterministic seeds, requirement gating, effect clamping, item
+- **Content (17):** bundled content loads, all error paths aggregated, unknown
+  item/enemy/status/ending references, status definitions, ending/achievement definitions
+  and condition validation, duplicate JSON keys, too few events, soft-lock prevention.
+- **Engine (38):** deterministic seeds, requirement gating, effect clamping, item
   add/consume, status apply/refresh/tick/expiry/removal, effective combat stats, night
-  progression and rest heal, early victory, final-night defeat, damage formulas, combat
-  actions (attack/defend/use/flee), defeat, save-dict round-trip.
-- **Persistence (21):** SQLite round-trip, mid-combat RNG continuation, autosave overwrite,
-  slot summary/listing/delete, invalid slot names, schema-version mismatches, v1→v2
-  migration, missing migration paths, corrupted payload handling, non-serializable
-  payloads.
-- **CLI (10):** subprocess smoke tests for play/status/quit, choice autosave, slots,
-  inspect, status display, load + combat actions, save command errors, missing slot
+  progression and rest heal, 5 endings and priority, run stats, all achievement families,
+  scoring, combat actions (attack/defend/use/flee), defeat, save-dict round-trip.
+- **Persistence (24):** SQLite round-trip, mid-combat RNG continuation, autosave overwrite,
+  slot summary/listing/delete, invalid slot names, schema-version mismatches, v1→v2→v3
+  migrations, missing migration paths, leaderboard recording/filtering/best-score upsert,
+  corrupted payload handling, non-serializable payloads.
+- **CLI (13):** subprocess smoke tests for play/status/quit, choice autosave, slots,
+  inspect, status display, in-game achievements, ending completion + score recording,
+  leaderboard listing/filtering, load + combat actions, save command errors, missing slot
   errors, content validation, help and version.
 
 CI (GitHub Actions) runs Ruff, the full test suite and a CLI smoke test on Python 3.11
@@ -183,15 +221,15 @@ and 3.12 for every push and pull request.
 ```text
 .
 ├── src/tavern_ledger/
-│   ├── data/content.json   # items, enemies, statuses, 16 events and balance config
+│   ├── data/content.json   # items, enemies, statuses, endings, achievements, 16 events
 │   ├── models.py           # immutable content dataclasses
 │   ├── content.py          # strict loading + validation
-│   ├── state.py            # serializable game state (incl. statuses)
-│   ├── engine.py           # deterministic rules, effects, statuses, combat, night loop
-│   ├── persistence.py      # versioned SQLite save slots + migrations
+│   ├── state.py            # serializable game state (statuses, stats, achievements)
+│   ├── engine.py           # deterministic rules, statuses, combat, endings, achievements
+│   ├── persistence.py      # versioned SQLite saves + migrations + leaderboard
 │   ├── cli.py              # Rich terminal interface + argparse commands
 │   └── __main__.py         # python -m tavern_ledger
-├── tests/                  # 74 pytest tests
+├── tests/                  # 92 pytest tests
 ├── docs/architecture.md    # state machine, formulas, save schema, design decisions
 ├── .github/workflows/ci.yml
 ├── Makefile
@@ -208,8 +246,13 @@ and 3.12 for every push and pull request.
 - **No soft-locks:** validation guarantees every event has at least one choice with no
   requirements; events are dealt without repeats until the eligible deck runs out.
 - **State validation + migrations on load:** corrupted, renamed or future-schema saves
-  produce clear errors; older v1 saves are migrated in memory to schema v2 (empty status
-  map) without touching the legacy row.
+  produce clear errors; older v1/v2 saves are migrated in memory to schema v3 without
+  touching legacy rows.
+- **Data-driven endings and achievements:** ending titles/texts and achievement conditions
+  live in JSON with typed validation; the engine only implements condition types and
+  priority rules.
+- **Fair local leaderboard:** one best score per `(slot, seed)`, deterministic scoring and
+  seed filtering — no account or network required.
 - **Small, dependency-light stack:** only `rich` beyond the standard library; SQLite comes
   from Python's stdlib.
 - **Testable CLI:** the play loop accepts injected input, and subprocess tests cover the
@@ -217,9 +260,9 @@ and 3.12 for every push and pull request.
 
 ## Next steps
 
-- Add multiple endings and achievements with a per-seed local leaderboard.
-- Expand content packs and add a small modding guide.
+- Expand content packs (new events, statuses, enemies) and add a small modding guide.
 - Add optional Textual TUI or web demo on top of the same engine.
+- Add a daily-challenge seed and shareable run summary cards.
 
 ## License
 
