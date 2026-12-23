@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,9 +15,23 @@ from tavern_ledger.engine import TavernGame
 from tavern_ledger.models import GameContent
 from tavern_ledger.state import StateError
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 DEFAULT_SLOT = "autosave"
 SLOT_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")
+
+
+def _migrate_v1_to_v2(payload: dict[str, Any]) -> dict[str, Any]:
+    """Schema v1 had no status effects; add an empty status map to the state."""
+    state = payload.get("state")
+    if isinstance(state, dict):
+        state.setdefault("statuses", {})
+    return payload
+
+
+# from_version -> migration function producing the next version
+MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
+    1: _migrate_v1_to_v2,
+}
 
 
 class PersistenceError(RuntimeError):
@@ -103,6 +118,11 @@ class SaveRepository:
                     f"Save database {self.path} was created by a newer version "
                     f"(schema {row['value']} > {SCHEMA_VERSION})"
                 )
+            elif int(row["value"]) < SCHEMA_VERSION:
+                self._conn.execute(
+                    "UPDATE meta SET value = ? WHERE key = 'schema_version'",
+                    (str(SCHEMA_VERSION),),
+                )
 
     def close(self) -> None:
         if self._conn is not None:
@@ -148,6 +168,34 @@ class SaveRepository:
     def save_game(self, slot: str, game: TavernGame) -> None:
         self.save(slot, game.to_save_dict())
 
+    def _decode_payload(self, slot: str, raw_payload: str, version: int) -> dict[str, Any]:
+        try:
+            payload = json.loads(raw_payload)
+        except ValueError as exc:
+            raise SaveDataError(f"Slot '{slot}' contains invalid JSON: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise SaveDataError(f"Slot '{slot}' payload must be a JSON object")
+        if version > SCHEMA_VERSION:
+            raise SaveVersionError(
+                f"Slot '{slot}' uses schema version {version}, newer than supported "
+                f"{SCHEMA_VERSION}"
+            )
+        while version < SCHEMA_VERSION:
+            migration = MIGRATIONS.get(version)
+            if migration is None:
+                raise SaveVersionError(
+                    f"Slot '{slot}' uses schema version {version}; "
+                    f"no migration path to {SCHEMA_VERSION}"
+                )
+            try:
+                payload = migration(payload)
+            except (KeyError, TypeError, ValueError) as exc:
+                raise SaveDataError(
+                    f"Slot '{slot}' could not be migrated from schema version {version}: {exc}"
+                ) from exc
+            version += 1
+        return payload
+
     def load_payload(self, slot: str) -> dict[str, Any]:
         validate_slot(slot)
         row = self._conn.execute(
@@ -155,18 +203,7 @@ class SaveRepository:
         ).fetchone()
         if row is None:
             raise SaveNotFoundError(f"No save found in slot '{slot}'")
-        if row["schema_version"] != SCHEMA_VERSION:
-            raise SaveVersionError(
-                f"Slot '{slot}' uses schema version {row['schema_version']}, "
-                f"expected {SCHEMA_VERSION}"
-            )
-        try:
-            payload = json.loads(row["payload"])
-        except ValueError as exc:
-            raise SaveDataError(f"Slot '{slot}' contains invalid JSON: {exc}") from exc
-        if not isinstance(payload, dict):
-            raise SaveDataError(f"Slot '{slot}' payload must be a JSON object")
-        return payload
+        return self._decode_payload(slot, row["payload"], row["schema_version"])
 
     def load_game(self, slot: str, content: GameContent) -> TavernGame:
         payload = self.load_payload(slot)
@@ -196,10 +233,12 @@ class SaveRepository:
         slots: list[SaveSlotInfo] = []
         for row in rows:
             summary: dict[str, Any] = {}
-            if row["schema_version"] == SCHEMA_VERSION:
+            if row["schema_version"] <= SCHEMA_VERSION:
                 try:
-                    payload = json.loads(row["payload"])
-                    state = payload.get("state", {}) if isinstance(payload, dict) else {}
+                    payload = self._decode_payload(
+                        row["slot"], row["payload"], row["schema_version"]
+                    )
+                    state = payload.get("state", {})
                     player = state.get("player", {}) if isinstance(state, dict) else {}
                     summary = {
                         "night": state.get("night"),
@@ -208,7 +247,7 @@ class SaveRepository:
                         "hp": player.get("hp"),
                         "max_hp": player.get("max_hp"),
                     }
-                except (ValueError, AttributeError):
+                except (ValueError, AttributeError, SaveDataError, SaveVersionError):
                     summary = {}
             slots.append(
                 SaveSlotInfo(

@@ -135,6 +135,84 @@ def test_schema_version_mismatch_is_reported(tmp_path: Path) -> None:
             repo.save("x", {}, schema_version=999)
 
 
+def create_legacy_db(db_path: Path, payload: object, version: int = 1) -> None:
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            """
+            CREATE TABLE saves (
+                slot TEXT PRIMARY KEY,
+                schema_version INTEGER NOT NULL,
+                updated_at TEXT NOT NULL,
+                payload TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        conn.execute("INSERT INTO meta VALUES ('schema_version', ?)", (str(version),))
+        conn.execute(
+            "INSERT INTO saves VALUES ('legacy', ?, '2026-01-01T00:00:00+00:00', ?)",
+            (version, json.dumps(payload)),
+        )
+
+
+def test_v1_save_is_migrated_to_v2_on_load(tmp_path: Path) -> None:
+    game = make_game(seed=42)
+    game.state.player.gold = 77
+    payload = game.to_save_dict()
+    payload["state"].pop("statuses")  # v1 saves had no status effects
+    db = tmp_path / "legacy.db"
+    create_legacy_db(db, payload, version=1)
+
+    with SaveRepository(db) as repo:
+        migrated_payload = repo.load_payload("legacy")
+        assert migrated_payload["state"]["statuses"] == {}
+        loaded = repo.load_game("legacy", CONTENT)
+        assert loaded.state.statuses == {}
+        assert loaded.state.player.gold == 77
+        assert loaded.state.to_dict() == game.state.to_dict()
+
+        slots = repo.list_slots()
+        assert len(slots) == 1
+        assert slots[0].slot == "legacy"
+        assert slots[0].schema_version == 1
+        assert (slots[0].night, slots[0].gold, slots[0].hp) == (1, 77, 32)
+
+        # Saving the migrated game writes it at the current schema version.
+        repo.save_game("upgraded", loaded)
+        upgraded = {info.slot: info for info in repo.list_slots()}["upgraded"]
+        assert upgraded.schema_version == SCHEMA_VERSION
+
+    with sqlite3.connect(db) as conn:
+        meta_value = conn.execute(
+            "SELECT value FROM meta WHERE key = 'schema_version'"
+        ).fetchone()[0]
+        stored_version = conn.execute(
+            "SELECT schema_version FROM saves WHERE slot = 'legacy'"
+        ).fetchone()[0]
+    assert meta_value == str(SCHEMA_VERSION)
+    assert stored_version == 1  # read-time migration leaves legacy rows untouched
+
+
+def test_schema_version_without_migration_path_is_rejected(tmp_path: Path) -> None:
+    db = tmp_path / "ancient.db"
+    create_legacy_db(db, {"state": {}}, version=0)
+
+    with SaveRepository(db) as repo:
+        with pytest.raises(SaveVersionError, match="no migration path to 2"):
+            repo.load_payload("legacy")
+        assert repo.list_slots()[0].night is None
+
+
+def test_corrupted_migration_payload_is_reported(tmp_path: Path) -> None:
+    db = tmp_path / "bad-migration.db"
+    create_legacy_db(db, {}, version=1)
+
+    with SaveRepository(db) as repo:
+        # Migration succeeds (no state to patch), but game state validation fails clearly.
+        with pytest.raises(SaveDataError, match="invalid game state"):
+            repo.load_game("legacy", CONTENT)
+
+
 def test_newer_database_version_is_rejected(tmp_path: Path) -> None:
     db = tmp_path / "saves.db"
     with SaveRepository(db) as repo:
