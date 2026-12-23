@@ -56,6 +56,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--content", default=None, help="Path to a custom content JSON file"
     )
 
+    leaderboard_parser = subparsers.add_parser(
+        "leaderboard", help="Show the local per-seed leaderboard"
+    )
+    leaderboard_parser.add_argument("--seed", type=int, default=None, help="Filter by seed")
+    leaderboard_parser.add_argument("--limit", type=int, default=10, help="Maximum entries")
+    leaderboard_parser.add_argument(
+        "--save-dir", default=None, help="Directory for the saves database"
+    )
+
     validate_parser = subparsers.add_parser(
         "validate-content", help="Validate a content JSON file (or the bundled content)"
     )
@@ -329,6 +338,16 @@ def _autosave(game: TavernGame, repo: SaveRepository, console: Console) -> None:
         console.print(f"[yellow]Autosave failed:[/yellow] {escape(str(exc))}")
 
 
+def _record_score(game: TavernGame, repo: SaveRepository, console: Console) -> None:
+    try:
+        score = repo.record_game_score(DEFAULT_SLOT, game)
+        console.print(
+            f"[dim]Score recorded on the local leaderboard: {score}[/dim]"
+        )
+    except PersistenceError as exc:
+        console.print(f"[yellow]Could not record score:[/yellow] {escape(str(exc))}")
+
+
 def run_play(
     game: TavernGame,
     repo: SaveRepository,
@@ -417,6 +436,8 @@ def run_play(
         _autosave(game, repo, console)
         render_header(console, game, content)
         render_current(console, game, content)
+        if game.state.is_over():
+            _record_score(game, repo, console)
 
 
 # ---------------------------------------------------------------------- commands
@@ -488,6 +509,45 @@ def _cmd_inspect(args: argparse.Namespace, console: Console) -> int:
     return 0
 
 
+def _cmd_leaderboard(args: argparse.Namespace, console: Console) -> int:
+    content = load_bundled_content()
+    repo_path = _save_dir(args.save_dir) / "saves.db"
+    with SaveRepository(repo_path) as repo:
+        entries = repo.leaderboard(seed=args.seed, limit=args.limit)
+    if not entries:
+        console.print(
+            "[dim]No scores yet. Finish a game with 'tavern-ledger play' to record one.[/dim]"
+        )
+        return 0
+    table = Table(
+        title="Local leaderboard" + (f" — seed {args.seed}" if args.seed is not None else ""),
+        header_style="bold magenta",
+    )
+    table.add_column("#", justify="right")
+    table.add_column("Score", justify="right")
+    table.add_column("Seed", justify="right")
+    table.add_column("Ending")
+    table.add_column("Night", justify="right")
+    table.add_column("Gold", justify="right")
+    table.add_column("Rep", justify="right")
+    table.add_column("Slot")
+    for rank, entry in enumerate(entries, start=1):
+        ending = content.endings.get(entry.ending_id)
+        ending_label = ending.title if ending is not None else entry.ending_id
+        table.add_row(
+            str(rank),
+            str(entry.score),
+            str(entry.seed),
+            escape(ending_label),
+            str(entry.nights),
+            str(entry.gold),
+            str(entry.reputation),
+            escape(entry.slot),
+        )
+    console.print(table)
+    return 0
+
+
 def _cmd_validate_content(args: argparse.Namespace, console: Console) -> int:
     content = _load_content(args.content)
     console.print(
@@ -509,6 +569,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _cmd_slots(args, console)
         if args.command == "inspect":
             return _cmd_inspect(args, console)
+        if args.command == "leaderboard":
+            return _cmd_leaderboard(args, console)
         if args.command == "validate-content":
             return _cmd_validate_content(args, console)
     except ContentError as exc:

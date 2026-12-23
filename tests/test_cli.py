@@ -96,6 +96,108 @@ def test_slots_and_inspect_commands(tmp_path: Path) -> None:
     assert "No save found" in missing.stdout
 
 
+def test_in_game_achievements_command(tmp_path: Path) -> None:
+    result = run_cli(
+        "play",
+        "--seed",
+        "42",
+        "--save-dir",
+        str(tmp_path),
+        input_text="achievements\nquit\n",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "Achievements (0/9)" in result.stdout
+    assert "Bouncer" in result.stdout
+    assert "Win your first brawl." in result.stdout
+    assert "locked" in result.stdout
+
+
+def test_finishing_game_records_leaderboard_score(tmp_path: Path) -> None:
+    game = TavernGame.new(CONTENT, seed=42)
+    game.state.player.gold = CONTENT.config.debt - 5
+    game.state.player.reputation = 12
+    game.state.player.inventory = {"ale": 1}
+    game.state.current_event_id = "old_regular"
+    game.state.phase = "event"
+    game.state.combat = None
+    with SaveRepository(tmp_path / "saves.db") as repo:
+        repo.save_game("final", game)
+
+    result = run_cli(
+        "play", "--load", "final", "--save-dir", str(tmp_path), input_text="1\n"
+    )
+
+    assert result.returncode == 0, result.stderr
+    output = result.stdout
+    assert "Legend of the Lane" in output
+    assert "Achievement unlocked" in output
+    assert "Score recorded on the local leaderboard" in output
+
+    with SaveRepository(tmp_path / "saves.db") as repo:
+        entries = repo.leaderboard(seed=42)
+        assert len(entries) == 1
+        entry = entries[0]
+        assert entry.slot == "autosave"
+        assert entry.ending_id == "tavern_legend"
+        assert entry.victory is True
+        assert entry.gold == 221
+        assert entry.reputation == 14
+        saved = repo.load_game("autosave", CONTENT)
+        assert saved.state.phase == "victory"
+        assert saved.state.outcome == "tavern_legend"
+        assert "freeholder" in saved.state.achievements
+        assert "legend_of_the_lane" in saved.state.achievements
+
+
+def test_leaderboard_command_lists_and_filters_scores(tmp_path: Path) -> None:
+    empty = run_cli("leaderboard", "--save-dir", str(tmp_path))
+    assert empty.returncode == 0
+    assert "No scores yet" in empty.stdout
+
+    def finished(seed: int, ending: str, gold: int, reputation: int, night: int):
+        game = TavernGame.new(CONTENT, seed=seed)
+        game.state.phase = "victory"
+        game.state.outcome = ending
+        game.state.night = night
+        game.state.player.gold = gold
+        game.state.player.reputation = reputation
+        game.state.current_event_id = None
+        game.state.combat = None
+        return game
+
+    with SaveRepository(tmp_path / "saves.db") as repo:
+        repo.record_game_score(
+            "legend-run",
+            finished(42, "tavern_legend", 250, 13, 6),
+            played_at="2026-01-01T00:00:00+00:00",
+        )
+        repo.record_game_score(
+            "golden-run",
+            finished(7, "golden_taproom", 320, 3, 5),
+            played_at="2026-01-01T00:01:00+00:00",
+        )
+
+    result = run_cli("leaderboard", "--save-dir", str(tmp_path))
+    assert result.returncode == 0, result.stderr
+    output = result.stdout
+    assert "Local leaderboard" in output
+    assert "Legend of the Lane" in output
+    assert "The Golden Taproom" in output
+    assert "legend-run" in output and "golden-run" in output
+
+    filtered = run_cli("leaderboard", "--seed", "7", "--save-dir", str(tmp_path))
+    assert filtered.returncode == 0
+    assert "seed 7" in filtered.stdout
+    assert "The Golden Taproom" in filtered.stdout
+    assert "Legend of the Lane" not in filtered.stdout
+
+    limited = run_cli("leaderboard", "--limit", "1", "--save-dir", str(tmp_path))
+    assert limited.returncode == 0
+    assert "legend-run" in limited.stdout
+    assert "golden-run" not in limited.stdout
+
+
 def test_inspect_shows_active_status_effects(tmp_path: Path) -> None:
     game = TavernGame.new(CONTENT, seed=42)
     game.state.statuses = {"inspired": 2, "bruised": 1}

@@ -11,11 +11,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from tavern_ledger.engine import TavernGame
+from tavern_ledger.engine import TavernGame, calculate_score
 from tavern_ledger.models import GameContent
 from tavern_ledger.state import StateError
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 DEFAULT_SLOT = "autosave"
 SLOT_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")
 
@@ -28,9 +28,31 @@ def _migrate_v1_to_v2(payload: dict[str, Any]) -> dict[str, Any]:
     return payload
 
 
+def _migrate_v2_to_v3(payload: dict[str, Any]) -> dict[str, Any]:
+    """Schema v2 had no run stats or achievements."""
+    state = payload.get("state")
+    if isinstance(state, dict):
+        player = state.get("player")
+        gold = player.get("gold") if isinstance(player, dict) else 0
+        max_gold = gold if isinstance(gold, int) and not isinstance(gold, bool) and gold >= 0 else 0
+        state.setdefault(
+            "stats",
+            {
+                "combats_won": 0,
+                "combats_fled": 0,
+                "items_used": 0,
+                "encounters_resolved": 0,
+                "max_gold": max_gold,
+            },
+        )
+        state.setdefault("achievements", [])
+    return payload
+
+
 # from_version -> migration function producing the next version
 MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     1: _migrate_v1_to_v2,
+    2: _migrate_v2_to_v3,
 }
 
 
@@ -64,6 +86,20 @@ class SaveSlotInfo:
     hp: int | None = None
     max_hp: int | None = None
     phase: str | None = None
+
+
+@dataclass(frozen=True)
+class LeaderboardEntry:
+    slot: str
+    seed: int
+    ending_id: str
+    victory: bool
+    nights: int
+    gold: int
+    reputation: int
+    hp: int
+    score: int
+    played_at: str
 
 
 def validate_slot(slot: str) -> str:
@@ -102,6 +138,23 @@ class SaveRepository:
                 CREATE TABLE IF NOT EXISTS meta (
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL
+                )
+                """
+            )
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS scores (
+                    slot TEXT NOT NULL,
+                    seed INTEGER NOT NULL,
+                    ending_id TEXT NOT NULL,
+                    victory INTEGER NOT NULL,
+                    nights INTEGER NOT NULL,
+                    gold INTEGER NOT NULL,
+                    reputation INTEGER NOT NULL,
+                    hp INTEGER NOT NULL,
+                    score INTEGER NOT NULL,
+                    played_at TEXT NOT NULL,
+                    PRIMARY KEY (slot, seed)
                 )
                 """
             )
@@ -224,6 +277,89 @@ class SaveRepository:
         with self._conn:
             cursor = self._conn.execute("DELETE FROM saves WHERE slot = ?", (slot,))
         return cursor.rowcount > 0
+
+    def record_game_score(
+        self,
+        slot: str,
+        game: TavernGame,
+        *,
+        played_at: str | None = None,
+    ) -> int:
+        """Record a finished game on the local per-seed leaderboard.
+
+        One row per (slot, seed); a lower score never overwrites a higher one.
+        Returns the score of the submitted run.
+        """
+        validate_slot(slot)
+        state = game.state
+        if not state.is_over() or state.outcome is None:
+            raise PersistenceError("Only finished games can be recorded on the leaderboard")
+        score = calculate_score(state, game.config)
+        timestamp = played_at or datetime.now(UTC).isoformat(timespec="seconds")
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO scores (
+                    slot, seed, ending_id, victory, nights, gold, reputation, hp,
+                    score, played_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(slot, seed) DO UPDATE SET
+                    ending_id = excluded.ending_id,
+                    victory = excluded.victory,
+                    nights = excluded.nights,
+                    gold = excluded.gold,
+                    reputation = excluded.reputation,
+                    hp = excluded.hp,
+                    score = excluded.score,
+                    played_at = excluded.played_at
+                WHERE excluded.score >= scores.score
+                """,
+                (
+                    slot,
+                    state.seed,
+                    state.outcome,
+                    1 if state.phase == "victory" else 0,
+                    state.night,
+                    state.player.gold,
+                    state.player.reputation,
+                    state.player.hp,
+                    score,
+                    timestamp,
+                ),
+            )
+        return score
+
+    def leaderboard(
+        self, *, seed: int | None = None, limit: int = 10
+    ) -> list[LeaderboardEntry]:
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            raise ValueError("limit must be a positive integer")
+        query = (
+            "SELECT slot, seed, ending_id, victory, nights, gold, reputation, hp, score, "
+            "played_at FROM scores "
+        )
+        params: list[Any] = []
+        if seed is not None:
+            query += "WHERE seed = ? "
+            params.append(seed)
+        query += "ORDER BY score DESC, nights ASC, played_at ASC, slot ASC LIMIT ?"
+        params.append(limit)
+        rows = self._conn.execute(query, params).fetchall()
+        return [
+            LeaderboardEntry(
+                slot=row["slot"],
+                seed=row["seed"],
+                ending_id=row["ending_id"],
+                victory=bool(row["victory"]),
+                nights=row["nights"],
+                gold=row["gold"],
+                reputation=row["reputation"],
+                hp=row["hp"],
+                score=row["score"],
+                played_at=row["played_at"],
+            )
+            for row in rows
+        ]
 
     def list_slots(self) -> list[SaveSlotInfo]:
         rows = self._conn.execute(
