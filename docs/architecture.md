@@ -93,15 +93,16 @@ Rules:
 
 | Ending id | Phase | Condition |
 |---|---|---|
-| `tavern_legend` | victory | reputation ≥ 12 when debt is paid (highest priority) |
-| `golden_taproom` | victory | gold ≥ debt + 80 (300 bundled) |
+| `tavern_legend` | victory | reputation ≥ `config.legend_reputation` (default 12; highest priority) |
+| `golden_taproom` | victory | gold ≥ `config.debt + config.golden_margin` (default margin 80) |
 | `debt_paid` | victory | fallback victory ending |
 | `debt_unpaid` | defeat | final night completes below the debt |
 | `defeated` | defeat | player HP reaches 0 |
 
 Priority is enforced by `resolve_victory_outcome`; ending titles/texts are rendered
 from content by the CLI. `content.py` requires `debt_paid`, `debt_unpaid` and `defeated` to
-exist; optional endings are used when present.
+exist; optional endings are used when present. Thresholds are configurable per pack:
+classic uses 12 / 80 (threshold 300 gold), Frost Fair uses 19 / 10 (threshold 150 gold).
 
 ### Run stats (`GameState.stats`)
 
@@ -137,6 +138,28 @@ the Lane, Golden Age.
 
 Effect summaries show only actual deltas (e.g., paying 8 gold with 5 gold shows `Gold -5`).
 
+## Bundled content packs
+
+`content.py` exposes `BUNDLED_PACKS = {"classic": "data/content.json", "frostfair":
+"data/packs/frostfair.json"}`, `bundled_pack_names()` and
+`load_bundled_content(pack: str = "classic")`. Unknown pack names raise `ContentError`
+listing the available packs. `pyproject.toml` ships `data/*.json` and `data/packs/*.json`
+as package data.
+
+| Pack | Title | Config | Content highlights |
+|---|---|---|---|
+| `classic` | Tavern Ledger | 7 nights × 2, debt 220, thresholds 12 / 80 | 16 events, 8 items, 3 enemies, 4 statuses, 9 achievements |
+| `frostfair` | Tavern Ledger: The Frost Fair | 5 nights × 2, debt 140, thresholds 19 / 10 | 12 events, 7 items, 2 enemies, 3 statuses, 6 achievements |
+
+- `tavern-ledger packs` prints a table of bundled packs using each pack's own config.
+- `play`, `inspect`, `leaderboard` and `validate-content` accept `--pack` (default
+  `classic`); `--content PATH` loads an external JSON file and overrides `--pack`.
+- Saves do not embed the pack id, so load/inspect with the same `--pack`/`--content`; using
+  a separate `--save-dir` per custom pack is recommended (see `docs/modding.md`).
+- Adding a bundled pack needs only a JSON file under `data/packs/` and a registry entry in
+  `BUNDLED_PACKS`; no engine changes are required as long as the five ending ids and
+  condition types are used.
+
 ## Content schema
 
 ```json
@@ -152,6 +175,8 @@ Effect summaries show only actual deltas (e.g., paying 8 gold with 5 gold shows 
     "player_attack": 6,
     "player_defense": 1,
     "rest_heal": 3,
+    "legend_reputation": 12,
+    "golden_margin": 80,
     "starting_inventory": {"ale": 4, "stew": 3, "mulled_wine": 1, "bandage": 2, "herbs": 1}
   },
   "items": {"<id>": {"name", "description", "kind", "value", "heal?", "attack_bonus?"}},
@@ -196,8 +221,9 @@ Effect summaries show only actual deltas (e.g., paying 8 gold with 5 gold shows 
 - `add_statuses` / `remove_statuses` must be lists of known, non-duplicate status ids and
   cannot contain the same status in both lists for one effect. The `statuses` section is
   optional; content without it is valid as long as no effect references statuses.
-- The `endings` section is required and must define `debt_paid`, `debt_unpaid` and
-  `defeated` with boolean `victory` flags.
+- `endings` is required and must define `debt_paid`, `debt_unpaid` and `defeated` with
+  boolean `victory` flags. Optional threshold keys `legend_reputation` (default 12) and
+  `golden_margin` (default 80) tune victory ending conditions per pack.
 - `achievements` is optional; each condition must use a known type and valid `min`/`value`
   combination (`outcome.value` must reference a defined ending).
 - Event ids unique; `weight > 0`; `min_night <= max_night`; at least one choice per event.
@@ -305,25 +331,31 @@ defeat : gold + 25 * reputation + 25 * combats_won
   `render_achievements`.
 - Dynamic text is escaped with `rich.markup.escape` so content cannot inject markup; help
   text escapes literal brackets (`save \[slot]`).
-- Commands: `play`, `slots`, `inspect`, `leaderboard`, `validate-content`; in-game
-  `status`, `inventory`, `achievements`, `save`, `load`, `help`, `quit`. Content errors and
-  persistence errors return exit code 1 with a readable message.
+- Commands: `play`, `slots`, `inspect`, `leaderboard`, `packs`, `validate-content`; in-game
+  `status`, `inventory`, `achievements`, `save`, `load`, `help`, `quit`. `play`, `inspect`,
+  `leaderboard` and `validate-content` accept `--pack`; `play`/`inspect`/`validate-content`
+  also accept `--content PATH`. Content errors and persistence errors return exit code 1
+  with a readable message.
 
 ## Testing strategy
 
 | File | Count | Focus |
 |---|---:|---|
-| `test_content.py` | 17 | loading, aggregated validation errors, statuses, endings, achievements, duplicate keys, soft-lock prevention |
-| `test_engine.py` | 38 | determinism, requirements, clamping, statuses, endings, stats, achievements, scoring, night flow, win/lose, combat math & actions, save-dict round-trip |
+| `test_content.py` | 20 | loading both bundled packs, pack registry, aggregated validation errors, statuses, endings, achievements, thresholds, duplicate keys, soft-lock prevention |
+| `test_engine.py` | 39 | determinism, requirements, clamping, statuses, endings incl. custom thresholds, stats, achievements, scoring, night flow, win/lose, combat math & actions, save-dict round-trip |
 | `test_persistence.py` | 24 | round-trip, RNG continuation, slot lifecycle, versioning, v1/v2→v3 migrations, leaderboard best-score/filtering, corruption |
-| `test_cli.py` | 13 | subprocess CLI flows for play, save/load, combat, status display, achievements, endings + score recording, leaderboard, slots, inspect, validation |
+| `test_cli.py` | 16 | subprocess CLI flows for play, save/load, combat, status display, achievements, endings + score recording, leaderboard, packs, Frost Fair save/load, slots, inspect, validation |
 
-Total: **92 tests**.
+Total: **99 tests**.
 
 ## Balance notes
 
-With the bundled content (`debt=220`), a simple status-aware greedy policy that fights when
-needed and heals below 12 HP wins about 21 of 30 sampled seeds. Seed 42 wins on Night 6
-with 227 gold, 17 HP, 15 reputation, one remaining `Steady` encounter, the **Legend of the
-Lane** ending, 6 achievements and a leaderboard score of 1302. The game stays deterministic
-per seed while allowing multiple viable strategies.
+**Classic:** with `debt=220`, a status-aware greedy policy (fight when needed, heal below
+12 HP) wins about 21 of 30 sampled seeds. Seed 42 wins on Night 6 with 227 gold, 17 HP,
+15 reputation, one remaining `Steady` encounter, the **Legend of the Lane** ending,
+6 achievements and a leaderboard score of 1302.
+
+**Frost Fair:** with `debt=140`, `legend_reputation=19` and `golden_margin=10`, the same
+policy wins 19 of 30 sampled seeds: 4 reach *Hero of the Frost Fair* (rep ≥ 19), 3 reach
+*The Grand Ice Cellar* (gold ≥ 150 with rep < 19), 12 get *A Warm Winter*, and 11 lose to
+*Out in the Cold*. The game stays deterministic per seed while allowing multiple strategies.
