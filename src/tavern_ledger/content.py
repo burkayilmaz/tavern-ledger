@@ -9,6 +9,7 @@ from typing import Any
 
 from tavern_ledger.models import (
     ITEM_KINDS,
+    STATUS_KINDS,
     Choice,
     Effects,
     Enemy,
@@ -17,9 +18,12 @@ from tavern_ledger.models import (
     GameContent,
     Item,
     Requirements,
+    StatusEffect,
 )
 
-EFFECT_KEYS = frozenset({"gold", "reputation", "hp", "add_items", "consume"})
+EFFECT_KEYS = frozenset(
+    {"gold", "reputation", "hp", "add_items", "consume", "add_statuses", "remove_statuses"}
+)
 REQUIREMENT_KEYS = frozenset({"items", "gold_min", "reputation_min"})
 CONFIG_KEYS = (
     "max_nights",
@@ -104,7 +108,33 @@ def _parse_count_map(
     return parsed
 
 
-def _parse_effects(raw: Any, prefix: str, errors: list[str], item_ids: set[str]) -> Effects:
+def _parse_status_list(
+    raw: Any, field_name: str, errors: list[str], status_ids: set[str]
+) -> tuple[str, ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        errors.append(f"{field_name} must be a list of status ids")
+        return ()
+    parsed: list[str] = []
+    for value in raw:
+        if not isinstance(value, str) or value not in status_ids:
+            errors.append(f"{field_name} references unknown status '{value}'")
+            continue
+        if value in parsed:
+            errors.append(f"{field_name} contains duplicate status '{value}'")
+            continue
+        parsed.append(value)
+    return tuple(parsed)
+
+
+def _parse_effects(
+    raw: Any,
+    prefix: str,
+    errors: list[str],
+    item_ids: set[str],
+    status_ids: set[str],
+) -> Effects:
     if raw is None:
         return Effects()
     if not isinstance(raw, dict):
@@ -123,6 +153,17 @@ def _parse_effects(raw: Any, prefix: str, errors: list[str], item_ids: set[str])
     consume = _parse_count_map(
         raw.get("consume"), f"{prefix}.consume", errors, item_ids
     )
+    add_statuses = _parse_status_list(
+        raw.get("add_statuses"), f"{prefix}.add_statuses", errors, status_ids
+    )
+    remove_statuses = _parse_status_list(
+        raw.get("remove_statuses"), f"{prefix}.remove_statuses", errors, status_ids
+    )
+    overlap = set(add_statuses) & set(remove_statuses)
+    if overlap:
+        errors.append(
+            f"{prefix} cannot both add and remove statuses: {sorted(overlap)}"
+        )
     return Effects(
         gold=raw.get("gold", 0) if _is_int(raw.get("gold", 0)) else 0,
         reputation=raw.get("reputation", 0)
@@ -131,6 +172,8 @@ def _parse_effects(raw: Any, prefix: str, errors: list[str], item_ids: set[str])
         hp=raw.get("hp", 0) if _is_int(raw.get("hp", 0)) else 0,
         add_items=add_items,
         consume=consume,
+        add_statuses=add_statuses,
+        remove_statuses=remove_statuses,
     )
 
 
@@ -310,12 +353,57 @@ def _parse_config(raw: Any, errors: list[str], item_ids: set[str]) -> GameConfig
     )
 
 
+def _parse_statuses(raw: Any, errors: list[str]) -> dict[str, StatusEffect]:
+    statuses: dict[str, StatusEffect] = {}
+    if raw is None:
+        return statuses
+    if not isinstance(raw, dict):
+        errors.append("statuses must be an object")
+        return statuses
+    for status_id, data in raw.items():
+        prefix = f"statuses.{status_id}"
+        if not _non_empty_str(status_id) or not isinstance(data, dict):
+            errors.append(f"{prefix} must be an object")
+            continue
+        for key in ("name", "description"):
+            if not _non_empty_str(data.get(key)):
+                errors.append(f"{prefix}.{key} must be a non-empty string")
+        kind = data.get("kind")
+        if kind not in STATUS_KINDS:
+            errors.append(f"{prefix}.kind must be one of {sorted(STATUS_KINDS)}")
+        duration = data.get("duration")
+        if not _is_int(duration) or duration < 1:
+            errors.append(f"{prefix}.duration must be a positive integer")
+            duration = 1
+        attack_modifier = data.get("attack_modifier", 0)
+        defense_modifier = data.get("defense_modifier", 0)
+        if not _is_int(attack_modifier):
+            errors.append(f"{prefix}.attack_modifier must be an integer")
+            attack_modifier = 0
+        if not _is_int(defense_modifier):
+            errors.append(f"{prefix}.defense_modifier must be an integer")
+            defense_modifier = 0
+        if attack_modifier == 0 and defense_modifier == 0:
+            errors.append(f"{prefix} must change attack_modifier or defense_modifier")
+        statuses[status_id] = StatusEffect(
+            id=status_id,
+            name=str(data.get("name", status_id)),
+            description=str(data.get("description", "")),
+            kind=str(kind or "buff"),
+            duration=duration,
+            attack_modifier=attack_modifier,
+            defense_modifier=defense_modifier,
+        )
+    return statuses
+
+
 def _parse_choices(
     raw: Any,
     prefix: str,
     errors: list[str],
     item_ids: set[str],
     enemy_ids: set[str],
+    status_ids: set[str],
 ) -> tuple[Choice, ...]:
     if not isinstance(raw, list) or not raw:
         errors.append(f"{prefix}.choices must be a non-empty list")
@@ -336,7 +424,11 @@ def _parse_choices(
                 errors.append(f"{choice_prefix}.combat references unknown enemy '{combat}'")
                 combat = None
         effects = _parse_effects(
-            data.get("effects"), f"{choice_prefix}.effects", errors, item_ids
+            data.get("effects"),
+            f"{choice_prefix}.effects",
+            errors,
+            item_ids,
+            status_ids,
         )
         requirements = _parse_requirements(
             data.get("requirements"), f"{choice_prefix}.requirements", errors, item_ids
@@ -358,6 +450,7 @@ def _parse_events(
     errors: list[str],
     item_ids: set[str],
     enemy_ids: set[str],
+    status_ids: set[str],
     max_nights: int,
 ) -> tuple[Event, ...]:
     if not isinstance(raw, list) or not raw:
@@ -395,7 +488,7 @@ def _parse_events(
         if min_night > max_night:
             errors.append(f"{prefix}.min_night must be <= max_night")
         choices = _parse_choices(
-            data.get("choices"), prefix, errors, item_ids, enemy_ids
+            data.get("choices"), prefix, errors, item_ids, enemy_ids, status_ids
         )
         if choices and not any(choice.requirements.is_empty() for choice in choices):
             errors.append(f"{prefix} must have at least one choice with no requirements")
@@ -434,11 +527,13 @@ def parse_content(payload: Any) -> GameContent:
 
     items = _parse_items(payload.get("items"), errors)
     enemies = _parse_enemies(payload.get("enemies"), errors)
+    statuses = _parse_statuses(payload.get("statuses"), errors)
     item_ids = set(items)
     enemy_ids = set(enemies)
+    status_ids = set(statuses)
     config = _parse_config(payload.get("config"), errors, item_ids)
     events = _parse_events(
-        payload.get("events"), errors, item_ids, enemy_ids, config.max_nights
+        payload.get("events"), errors, item_ids, enemy_ids, status_ids, config.max_nights
     )
 
     required_encounters = config.max_nights * config.events_per_night
@@ -457,4 +552,5 @@ def parse_content(payload: Any) -> GameContent:
         items=items,
         enemies=enemies,
         events=events,
+        statuses=statuses,
     )

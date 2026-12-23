@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Tavern Ledger",
-    "version": 1
+    "version": 2
   },
   "config": {
     "max_nights": 7,
@@ -102,6 +102,40 @@
       "defense": 1,
       "gold_reward": 35,
       "reputation_reward": 2
+    }
+  },
+  "statuses": {
+    "inspired": {
+      "name": "Inspired",
+      "description": "+2 attack for 2 encounters.",
+      "kind": "buff",
+      "duration": 2,
+      "attack_modifier": 2,
+      "defense_modifier": 0
+    },
+    "steady": {
+      "name": "Steady",
+      "description": "+2 defense for 2 encounters.",
+      "kind": "buff",
+      "duration": 2,
+      "attack_modifier": 0,
+      "defense_modifier": 2
+    },
+    "tipsy": {
+      "name": "Tipsy",
+      "description": "+1 attack and -1 defense for 2 encounters.",
+      "kind": "mixed",
+      "duration": 2,
+      "attack_modifier": 1,
+      "defense_modifier": -1
+    },
+    "bruised": {
+      "name": "Bruised",
+      "description": "-1 defense for 2 encounters.",
+      "kind": "debuff",
+      "duration": 2,
+      "attack_modifier": 0,
+      "defense_modifier": -1
     }
   },
   "events": [
@@ -207,8 +241,8 @@
         },
         {
           "label": "Ask her to play one quiet tune",
-          "result": "The room settles into a warm hush. A few guests leave extra coins under their glasses.",
-          "effects": {"gold": 5, "reputation": 1}
+          "result": "The room settles into a warm hush, and you feel a spark of inspiration for the nights ahead. A few guests leave extra coins under their glasses.",
+          "effects": {"gold": 5, "reputation": 1, "add_statuses": ["inspired"]}
         }
       ]
     },
@@ -369,8 +403,8 @@
         },
         {
           "label": "Run for the water bucket",
-          "result": "You trip on the steps, twist an ankle, and spill most of the bucket. The fire is out, but the cleanup is costly.",
-          "effects": {"hp": -2, "gold": -5}
+          "result": "You trip on the steps and twist your ankle. The fire is out, but the cleanup is costly and you are left bruised.",
+          "effects": {"hp": -2, "gold": -5, "add_statuses": ["bruised"]}
         }
       ]
     },
@@ -389,9 +423,14 @@
         },
         {
           "label": "Tap two kegs of ale",
-          "result": "Mugs clink late into the night, though the crowd is gone before you can count all the tips.",
+          "result": "Mugs clink late into the night. You sample a pint yourself and feel a little tipsy, but the tips are worth it.",
           "requirements": {"items": {"ale": 2}},
-          "effects": {"gold": 20, "reputation": 1, "consume": {"ale": 2}}
+          "effects": {
+            "gold": 20,
+            "reputation": 1,
+            "consume": {"ale": 2},
+            "add_statuses": ["tipsy"]
+          }
         },
         {
           "label": "Keep the doors half closed",
@@ -409,15 +448,20 @@
       "choices": [
         {
           "label": "Pay 10 gold for treatment",
-          "result": "She cleans and binds your wounds with practiced hands. You feel much better.",
+          "result": "She cleans and binds your wounds with practiced hands. The ache in your ribs fades and your head clears.",
           "requirements": {"gold_min": 10},
-          "effects": {"gold": -10, "hp": 12}
+          "effects": {"gold": -10, "hp": 12, "remove_statuses": ["bruised", "tipsy"]}
         },
         {
           "label": "Trade two bundles of bitter herbs",
-          "result": "She accepts the herbs, brews a bitter tonic, and leaves you feeling whole again.",
+          "result": "She accepts the herbs, brews a bitter tonic, and leaves you feeling steady and whole again.",
           "requirements": {"items": {"herbs": 2}},
-          "effects": {"hp": 10, "reputation": 1, "consume": {"herbs": 2}}
+          "effects": {
+            "hp": 10,
+            "reputation": 1,
+            "consume": {"herbs": 2},
+            "remove_statuses": ["bruised", "tipsy"]
+          }
         },
         {
           "label": "Thank her and decline",
@@ -523,8 +567,8 @@
       "choices": [
         {
           "label": "Polish the bar and rest your feet",
-          "result": "The bar gleams. You breathe easy for the first time all day.",
-          "effects": {"hp": 2, "reputation": 1}
+          "result": "The bar gleams. You breathe easy for the first time all day and feel steady on your feet.",
+          "effects": {"hp": 2, "reputation": 1, "add_statuses": ["steady"]}
         },
         {
           "label": "Brew a bandage from your herbs",

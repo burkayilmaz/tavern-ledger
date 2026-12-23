@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 ITEM_KINDS = frozenset({"stock", "consumable", "weapon", "treasure"})
+STATUS_KINDS = frozenset({"buff", "debuff", "mixed"})
 
 
 @dataclass(frozen=True)
@@ -31,15 +32,36 @@ class Enemy:
 
 
 @dataclass(frozen=True)
+class StatusEffect:
+    id: str
+    name: str
+    description: str
+    kind: str
+    duration: int
+    attack_modifier: int = 0
+    defense_modifier: int = 0
+
+
+@dataclass(frozen=True)
 class Effects:
     gold: int = 0
     reputation: int = 0
     hp: int = 0
     add_items: dict[str, int] = field(default_factory=dict)
     consume: dict[str, int] = field(default_factory=dict)
+    add_statuses: tuple[str, ...] = ()
+    remove_statuses: tuple[str, ...] = ()
 
     def is_empty(self) -> bool:
-        return not (self.gold or self.reputation or self.hp or self.add_items or self.consume)
+        return not (
+            self.gold
+            or self.reputation
+            or self.hp
+            or self.add_items
+            or self.consume
+            or self.add_statuses
+            or self.remove_statuses
+        )
 
 
 @dataclass(frozen=True)
@@ -94,6 +116,7 @@ class GameContent:
     items: dict[str, Item]
     enemies: dict[str, Enemy]
     events: tuple[Event, ...]
+    statuses: dict[str, StatusEffect] = field(default_factory=dict)
 
     def event_by_id(self, event_id: str) -> Event:
         for event in self.events:

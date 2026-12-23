@@ -24,12 +24,13 @@ def test_bundled_content_loads_and_is_well_formed() -> None:
     content = load_bundled_content()
 
     assert content.title == "Tavern Ledger"
-    assert content.version == 1
+    assert content.version == 2
     assert content.config.max_nights == 7
     assert content.config.events_per_night == 2
     assert len(content.events) == 16
     assert len(content.items) == 8
     assert len(content.enemies) == 3
+    assert len(content.statuses) == 4
     assert {e.id for e in content.events} >= {
         "rowdy_mercenary",
         "cellar_noises",
@@ -38,6 +39,77 @@ def test_bundled_content_loads_and_is_well_formed() -> None:
     assert content.event_by_id("rowdy_mercenary").choices[0].combat == "rowdy_patron"
     assert content.items["bandage"].heal == 8
     assert content.enemies["rival_enforcer"].gold_reward == 35
+
+
+def test_status_effects_load_from_bundled_content() -> None:
+    content = load_bundled_content()
+
+    assert set(content.statuses) == {"inspired", "steady", "tipsy", "bruised"}
+    tipsy = content.statuses["tipsy"]
+    assert (tipsy.kind, tipsy.duration) == ("mixed", 2)
+    assert (tipsy.attack_modifier, tipsy.defense_modifier) == (1, -1)
+    assert content.statuses["inspired"].attack_modifier == 2
+    assert content.statuses["steady"].defense_modifier == 2
+    assert content.statuses["bruised"].defense_modifier == -1
+
+    bard = content.event_by_id("traveling_bard")
+    assert bard.choices[2].effects.add_statuses == ("inspired",)
+    festival = content.event_by_id("festival_night")
+    assert festival.choices[1].effects.add_statuses == ("tipsy",)
+    healer = content.event_by_id("wandering_healer")
+    assert healer.choices[0].effects.remove_statuses == ("bruised", "tipsy")
+
+
+def test_parse_content_validates_status_definitions_and_references() -> None:
+    raw = bundled_raw()
+    raw["statuses"]["inspired"]["duration"] = 0
+    raw["statuses"]["steady"]["kind"] = "mystical"
+    raw["statuses"]["tipsy"]["attack_modifier"] = 0
+    raw["statuses"]["tipsy"]["defense_modifier"] = 0
+    raw["events"][0]["choices"][2]["effects"]["add_statuses"] = ["unknown_status"]
+
+    with pytest.raises(ContentError) as exc_info:
+        parse_content(raw)
+
+    message = str(exc_info.value)
+    assert "statuses.inspired.duration must be a positive integer" in message
+    assert "statuses.steady.kind must be one of" in message
+    assert "statuses.tipsy must change attack_modifier or defense_modifier" in message
+    assert "references unknown status 'unknown_status'" in message
+
+
+def test_parse_content_rejects_duplicate_or_conflicting_status_effects() -> None:
+    raw = bundled_raw()
+    effects = raw["events"][0]["choices"][2]["effects"]
+    effects["add_statuses"] = ["inspired", "inspired"]
+    with pytest.raises(ContentError, match="duplicate status 'inspired'"):
+        parse_content(raw)
+
+    raw = bundled_raw()
+    effects = raw["events"][0]["choices"][2]["effects"]
+    effects["add_statuses"] = ["inspired"]
+    effects["remove_statuses"] = ["inspired"]
+    with pytest.raises(ContentError, match="cannot both add and remove statuses"):
+        parse_content(raw)
+
+
+def test_content_without_statuses_still_parses_if_effects_do_not_use_them() -> None:
+    raw = bundled_raw()
+    raw.pop("statuses")
+    for event in raw["events"]:
+        for choice in event["choices"]:
+            effects = choice.get("effects", {})
+            effects.pop("add_statuses", None)
+            effects.pop("remove_statuses", None)
+
+    content = parse_content(raw)
+
+    assert content.statuses == {}
+    assert all(
+        not choice.effects.add_statuses and not choice.effects.remove_statuses
+        for event in content.events
+        for choice in event.choices
+    )
 
 
 def test_parse_content_reports_all_errors_for_invalid_content() -> None:
