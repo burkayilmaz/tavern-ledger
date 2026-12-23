@@ -48,6 +48,7 @@ def test_new_game_initial_state() -> None:
         "bandage": 2,
         "herbs": 1,
     }
+    assert game.state.statuses == {}
     assert game.event is not None
     assert game.state.current_event_id in {event.id for event in CONTENT.events}
     assert game.state.current_event_id in game.state.used_events
@@ -361,6 +362,131 @@ def test_save_dict_roundtrip_restores_rng_and_combat() -> None:
     original_messages = game.attack()
     restored_messages = restored.attack()
     assert original_messages == restored_messages
+    assert restored.state.to_dict() == game.state.to_dict()
+
+
+def test_status_applied_by_event_lasts_two_encounters() -> None:
+    game = new_game()
+    force_event(game, "traveling_bard")
+
+    messages = game.choose(2)  # quiet tune grants Inspired (2)
+    assert game.state.statuses == {"inspired": 2}
+    assert any("+Inspired (2)" in message for message in messages)
+
+    force_event(game, "quiet_evening")
+    messages = game.choose(2)  # resolve next encounter -> Inspired ticks to 1
+    assert game.state.statuses == {"inspired": 1}
+    assert all("fades" not in message for message in messages)
+
+    force_event(game, "quiet_evening")
+    messages = game.choose(2)  # third encounter -> expires
+    assert game.state.statuses == {}
+    assert any("Inspired fades." in message for message in messages)
+
+
+def test_reapplying_status_refreshes_duration_and_skips_first_tick() -> None:
+    game = new_game()
+    game.state.statuses = {"inspired": 1}
+    force_event(game, "traveling_bard")
+
+    game.choose(2)
+
+    assert game.state.statuses == {"inspired": 2}
+
+
+def test_status_modifiers_affect_effective_attack_and_defense() -> None:
+    game = new_game()
+    assert (game.effective_attack(), game.effective_defense()) == (6, 1)
+
+    game.state.statuses = {"inspired": 2, "steady": 2}
+    assert (game.effective_attack(), game.effective_defense()) == (8, 3)
+
+    game.state.statuses = {"tipsy": 1, "bruised": 1}
+    assert (game.effective_attack(), game.effective_defense()) == (7, 0)
+
+    game.state.statuses = {"inspired": 2}
+    game.state.player.inventory["oak_cudgel"] = 1
+    assert (game.effective_attack(), game.effective_defense()) == (10, 1)
+
+
+def test_inspired_status_boosts_combat_damage_deterministically() -> None:
+    normal = new_game(seed=5)
+    inspired = new_game(seed=5)
+    for game in (normal, inspired):
+        force_event(game, "rowdy_mercenary")
+        game.choose(0)
+    inspired.state.statuses["inspired"] = 2
+
+    inspired.attack()
+    normal.attack()
+
+    assert inspired.state.combat is not None and normal.state.combat is not None
+    assert inspired.state.combat.enemy_hp == normal.state.combat.enemy_hp - 2
+
+
+def test_combat_uses_effective_defense_from_statuses() -> None:
+    game = new_game(seed=11)
+    force_event(game, "rowdy_mercenary")
+    game.choose(0)
+    game.state.statuses["steady"] = 2
+    start_hp = game.state.player.hp
+
+    messages = game.defend()
+
+    # Rowdy Patron ATK 4 vs effective DEF 3 (1 base + 2 steady) -> raw 1-2,
+    # guarded ceil-half -> 1 damage either way.
+    assert game.state.player.hp == start_hp - 1
+    assert any("hits you for 1 damage" in message for message in messages)
+
+
+def test_remove_statuses_via_healer_and_remaining_status_ticks() -> None:
+    game = new_game()
+    force_event(game, "wandering_healer")
+    game.state.player.gold = 50
+    game.state.statuses = {"bruised": 2, "tipsy": 2, "steady": 2}
+
+    messages = game.choose(0)  # pay 10 gold: removes bruised & tipsy, steady ticks
+
+    assert game.state.statuses == {"steady": 1}
+    assert any("-Bruised" in message for message in messages)
+    assert any("-Tipsy" in message for message in messages)
+    assert game.state.player.gold == 40
+
+
+def test_fleeing_ticks_active_statuses() -> None:
+    game = new_game()
+    force_event(game, "rowdy_mercenary")
+    game.choose(0)
+    game.state.statuses = {"steady": 1}
+
+    messages = game.flee()
+
+    assert game.state.statuses == {}
+    assert any("Steady fades." in message for message in messages)
+
+
+def test_statuses_roundtrip_and_unknown_status_is_rejected() -> None:
+    game = new_game(seed=9)
+    game.state.statuses = {"inspired": 2, "tipsy": 1}
+    payload = json.loads(json.dumps(game.to_save_dict()))
+
+    restored = TavernGame.from_save_dict(CONTENT, payload)
+    assert restored.state.statuses == {"inspired": 2, "tipsy": 1}
+    assert restored.state.to_dict() == game.state.to_dict()
+
+    payload["state"]["statuses"] = {"cursed": 2}
+    with pytest.raises(StateError, match="unknown status 'cursed'"):
+        TavernGame.from_save_dict(CONTENT, payload)
+
+
+def test_legacy_payload_without_statuses_defaults_to_empty() -> None:
+    game = new_game(seed=1)
+    payload = game.to_save_dict()
+    payload["state"].pop("statuses")
+
+    restored = TavernGame.from_save_dict(CONTENT, payload)
+
+    assert restored.state.statuses == {}
     assert restored.state.to_dict() == game.state.to_dict()
 
 

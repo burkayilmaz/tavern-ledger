@@ -96,6 +96,20 @@ def test_slots_and_inspect_commands(tmp_path: Path) -> None:
     assert "No save found" in missing.stdout
 
 
+def test_inspect_shows_active_status_effects(tmp_path: Path) -> None:
+    game = TavernGame.new(CONTENT, seed=42)
+    game.state.statuses = {"inspired": 2, "bruised": 1}
+    with SaveRepository(tmp_path / "saves.db") as repo:
+        repo.save_game("buffed", game)
+
+    result = run_cli("inspect", "buffed", "--save-dir", str(tmp_path))
+
+    assert result.returncode == 0
+    assert "Statuses:" in result.stdout
+    assert "Inspired (2)" in result.stdout
+    assert "Bruised (1)" in result.stdout
+
+
 def test_play_load_slot_and_combat_actions(tmp_path: Path) -> None:
     game = TavernGame.new(CONTENT, seed=5)
     game.state.current_event_id = "rowdy_mercenary"

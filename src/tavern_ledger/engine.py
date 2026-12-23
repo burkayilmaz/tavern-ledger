@@ -114,6 +114,9 @@ class TavernGame:
         for item_id in state.player.inventory:
             if item_id not in content.items:
                 raise StateError(f"inventory references unknown item '{item_id}'")
+        for status_id in state.statuses:
+            if status_id not in content.statuses:
+                raise StateError(f"statuses reference unknown status '{status_id}'")
         return cls(content, state, rng)
 
     def to_save_dict(self) -> dict[str, Any]:
@@ -174,6 +177,28 @@ class TavernGame:
                 bonus = max(bonus, item.attack_bonus)
         return bonus
 
+    def active_statuses(self) -> list[tuple[str, int]]:
+        """Return (status_id, remaining encounters) sorted by status id."""
+        return sorted(self.state.statuses.items())
+
+    def _status_modifiers(self) -> tuple[int, int]:
+        attack_delta = 0
+        defense_delta = 0
+        for status_id in self.state.statuses:
+            status = self.content.statuses.get(status_id)
+            if status is not None:
+                attack_delta += status.attack_modifier
+                defense_delta += status.defense_modifier
+        return attack_delta, defense_delta
+
+    def effective_attack(self) -> int:
+        attack_delta, _ = self._status_modifiers()
+        return max(0, self.state.player.attack + self._weapon_bonus() + attack_delta)
+
+    def effective_defense(self) -> int:
+        _, defense_delta = self._status_modifiers()
+        return max(0, self.state.player.defense + defense_delta)
+
     # ------------------------------------------------------------------ requirements / effects
     def check_requirements(self, requirements: Requirements) -> tuple[bool, str]:
         reasons: list[str] = []
@@ -205,9 +230,11 @@ class TavernGame:
             result.append((choice, ok, reason))
         return result
 
-    def _apply_effects(self, effects: Effects, messages: list[str]) -> None:
+    def _apply_effects(self, effects: Effects, messages: list[str]) -> set[str]:
+        """Apply effects and return status ids that were freshly applied this encounter."""
         player = self.state.player
         parts: list[str] = []
+        fresh_statuses: set[str] = set()
         if effects.gold:
             before = player.gold
             player.gold = max(0, player.gold + effects.gold)
@@ -239,8 +266,20 @@ class TavernGame:
                 else:
                     player.inventory.pop(item_id, None)
                 parts.append(f"-{used} {self.content.items[item_id].name}")
+        for status_id in effects.add_statuses:
+            status = self.content.statuses[status_id]
+            self.state.statuses[status_id] = status.duration
+            fresh_statuses.add(status_id)
+            parts.append(f"+{status.name} ({status.duration})")
+        for status_id in effects.remove_statuses:
+            if status_id in self.state.statuses:
+                self.state.statuses.pop(status_id)
+                status = self.content.statuses.get(status_id)
+                if status is not None:
+                    parts.append(f"-{status.name}")
         if parts:
             self._emit(messages, "Effects: " + ", ".join(parts))
+        return fresh_statuses
 
     # ------------------------------------------------------------------ event actions
     def choose(self, choice_index: int) -> list[str]:
@@ -273,14 +312,29 @@ class TavernGame:
             return messages
 
         self._emit(messages, choice.result)
-        self._apply_effects(choice.effects, messages)
+        fresh_statuses = self._apply_effects(choice.effects, messages)
         if self.state.player.hp <= 0:
             self._set_defeat(messages, "defeated")
         else:
-            self._advance_encounter(messages)
+            self._advance_encounter(messages, fresh_statuses)
         return messages
 
-    def _advance_encounter(self, messages: list[str]) -> None:
+    def _tick_statuses(self, messages: list[str], fresh_statuses: set[str]) -> None:
+        for status_id in sorted(self.state.statuses):
+            if status_id in fresh_statuses:
+                continue
+            remaining = self.state.statuses[status_id] - 1
+            if remaining <= 0:
+                self.state.statuses.pop(status_id)
+                status = self.content.statuses.get(status_id)
+                if status is not None:
+                    self._emit(messages, f"{status.name} fades.")
+            else:
+                self.state.statuses[status_id] = remaining
+
+    def _advance_encounter(
+        self, messages: list[str], fresh_statuses: set[str] | None = None
+    ) -> None:
         if self.state.is_over():
             return
         cfg = self.config
@@ -295,6 +349,7 @@ class TavernGame:
             )
             return
 
+        self._tick_statuses(messages, fresh_statuses or set())
         self.state.encounter_index += 1
         if self.state.encounter_index >= cfg.events_per_night:
             if self.state.night >= cfg.max_nights:
@@ -344,7 +399,7 @@ class TavernGame:
         messages: list[str] = []
         roll = self._rng.randint(0, 1)
         damage = compute_player_damage(
-            self.state.player.attack, self._weapon_bonus(), enemy.defense, roll
+            self.effective_attack(), 0, enemy.defense, roll
         )
         combat.enemy_hp = max(0, combat.enemy_hp - damage)
         self._emit(messages, f"You strike {enemy.name} for {damage} damage.")
@@ -397,13 +452,13 @@ class TavernGame:
         )
         self.state.combat = None
         self.state.phase = "event"
-        self._advance_encounter(messages)
+        self._advance_encounter(messages, set())
         return messages
 
     def _enemy_turn(self, messages: list[str], combat: CombatState, enemy: Enemy) -> None:
         roll = self._rng.randint(0, 1)
         damage = compute_enemy_damage(
-            enemy.attack, self.state.player.defense, combat.guarding, roll
+            enemy.attack, self.effective_defense(), combat.guarding, roll
         )
         combat.guarding = False
         self.state.player.hp = max(0, self.state.player.hp - damage)
@@ -434,12 +489,14 @@ class TavernGame:
             hp=choice.effects.hp,
             add_items=dict(choice.effects.add_items),
             consume=dict(choice.effects.consume),
+            add_statuses=choice.effects.add_statuses,
+            remove_statuses=choice.effects.remove_statuses,
         )
-        self._apply_effects(combined, messages)
+        fresh_statuses = self._apply_effects(combined, messages)
         if self.state.player.hp <= 0:
             self._set_defeat(messages, "defeated")
         else:
-            self._advance_encounter(messages)
+            self._advance_encounter(messages, fresh_statuses)
 
 
 def _encode_rng_state(state: tuple[Any, ...]) -> list[Any]:

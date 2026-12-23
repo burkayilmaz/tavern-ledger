@@ -119,6 +119,7 @@ class GameState:
     player: PlayerState
     current_event_id: str | None
     combat: CombatState | None
+    statuses: dict[str, int] = field(default_factory=dict)
     used_events: list[str] = field(default_factory=list)
     messages: list[str] = field(default_factory=list)
 
@@ -135,6 +136,7 @@ class GameState:
             "player": self.player.to_dict(),
             "current_event_id": self.current_event_id,
             "combat": self.combat.to_dict() if self.combat else None,
+            "statuses": dict(self.statuses),
             "used_events": list(self.used_events),
             "messages": list(self.messages),
         }
@@ -165,6 +167,14 @@ class GameState:
         messages = data.get("messages")
         if not isinstance(messages, list) or not all(isinstance(m, str) for m in messages):
             raise StateError("messages must be a list of strings")
+        raw_statuses = data.get("statuses", {})
+        if not isinstance(raw_statuses, dict):
+            raise StateError("statuses must be an object")
+        statuses: dict[str, int] = {}
+        for status_id, remaining in raw_statuses.items():
+            if not isinstance(status_id, str) or not status_id:
+                raise StateError("statuses keys must be non-empty strings")
+            statuses[status_id] = _as_int(remaining, f"statuses.{status_id}", 1)
         combat_data = data.get("combat")
         combat = CombatState.from_dict(combat_data) if combat_data is not None else None
         if phase == "combat" and combat is None:
@@ -184,6 +194,7 @@ class GameState:
             player=PlayerState.from_dict(data.get("player")),
             current_event_id=current_event_id,
             combat=combat,
+            statuses=statuses,
             used_events=used_events,
             messages=messages,
         )

@@ -72,7 +72,20 @@ def _load_content(path: str | None) -> GameContent:
 
 
 # ---------------------------------------------------------------------- rendering
-def render_header(console: Console, game: TavernGame) -> None:
+def _status_markup(game: TavernGame, content: GameContent) -> str:
+    parts: list[str] = []
+    for status_id, remaining in game.active_statuses():
+        status = content.statuses.get(status_id)
+        if status is None:
+            continue
+        color = {"buff": "green", "debuff": "red", "mixed": "yellow"}.get(
+            status.kind, "cyan"
+        )
+        parts.append(f"[{color}]{escape(status.name)} ({remaining})[/{color}]")
+    return ", ".join(parts)
+
+
+def render_header(console: Console, game: TavernGame, content: GameContent) -> None:
     cfg = game.config
     player = game.state.player
     line = (
@@ -82,6 +95,9 @@ def render_header(console: Console, game: TavernGame) -> None:
         f"HP: [red]{player.hp}/{player.max_hp}[/red]  •  "
         f"Reputation: [cyan]{player.reputation}[/cyan]"
     )
+    statuses = _status_markup(game, content)
+    if statuses:
+        line += f"\nStatuses: {statuses}"
     console.print(Panel(line, border_style="blue", padding=(0, 1)))
 
 
@@ -145,7 +161,9 @@ def render_combat(console: Console, game: TavernGame, content: GameContent) -> N
     body = (
         f"{escape(enemy.description)}\n\n"
         f"[bold]{escape(enemy.name)}[/bold]  HP [red]{combat.enemy_hp}/{enemy.hp}[/red]\n"
-        f"[red]{bar}[/red]{guard}\n\n"
+        f"[red]{bar}[/red]{guard}\n"
+        f"Your attack: [bold]{game.effective_attack()}[/bold]  •  "
+        f"defense: [bold]{game.effective_defense()}[/bold]\n\n"
         "[bold cyan][1][/bold cyan] Attack   [bold cyan][2][/bold cyan] Defend   "
         "[bold cyan][3][/bold cyan] Use item   [bold cyan][4][/bold cyan] Flee"
     )
@@ -181,13 +199,25 @@ def render_outcome(console: Console, game: TavernGame) -> None:
 
 
 def render_status(console: Console, game: TavernGame, content: GameContent) -> None:
-    render_header(console, game)
+    render_header(console, game, content)
     render_inventory(console, game, content)
     console.print(
         f"[dim]Seed: {game.state.seed}  •  "
         f"Encounter {game.state.encounter_index + 1}/{game.config.events_per_night} "
         "tonight[/dim]"
     )
+
+    if game.state.statuses:
+        table = Table(title="Active effects", header_style="bold magenta")
+        table.add_column("Status")
+        table.add_column("Left", justify="right")
+        table.add_column("Effect")
+        for status_id, remaining in game.active_statuses():
+            status = content.statuses.get(status_id)
+            if status is None:
+                continue
+            table.add_row(escape(status.name), str(remaining), escape(status.description))
+        console.print(table)
 
 
 def render_current(console: Console, game: TavernGame, content: GameContent) -> None:
@@ -241,7 +271,7 @@ def _handle_save_load(
             return game
         loaded = repo.load_game(slot, content)
         console.print(f"[green]Loaded slot '{escape(slot)}'.[/green]")
-        render_header(console, loaded)
+        render_header(console, loaded, content)
         render_current(console, loaded, content)
         return loaded
     except PersistenceError as exc:
@@ -291,7 +321,7 @@ def run_play(
 
     console.print(Rule(f"[bold yellow]{escape(content.title)}[/bold yellow]"))
     console.print(f"[dim]Seed: {game.state.seed}  •  Type 'help' for commands.[/dim]")
-    render_header(console, game)
+    render_header(console, game, content)
     render_current(console, game, content)
 
     while True:
@@ -362,7 +392,7 @@ def run_play(
 
         _print_messages(console, messages)
         _autosave(game, repo, console)
-        render_header(console, game)
+        render_header(console, game, content)
         render_current(console, game, content)
 
 
@@ -424,7 +454,7 @@ def _cmd_inspect(args: argparse.Namespace, console: Console) -> int:
         except PersistenceError as exc:
             console.print(f"[red]Error:[/red] {escape(str(exc))}")
             return 1
-    render_header(console, game)
+    render_header(console, game, content)
     render_inventory(console, game, content)
     render_current(console, game, content)
     return 0
