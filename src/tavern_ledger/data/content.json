@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Tavern Ledger",
-    "version": 2
+    "version": 3
   },
   "config": {
     "max_nights": 7,
@@ -136,6 +136,80 @@
       "duration": 2,
       "attack_modifier": 0,
       "defense_modifier": -1
+    }
+  },
+  "endings": {
+    "debt_paid": {
+      "title": "The Deed Is Yours",
+      "text": "You count out the gold and the landlord tears up the deed. The tavern is yours, free and clear.",
+      "victory": true
+    },
+    "tavern_legend": {
+      "title": "Legend of the Lane",
+      "text": "You pay off the deed and the whole street celebrates. Songs will be sung about the keeper who turned a creaky tavern into a home for everyone.",
+      "victory": true
+    },
+    "golden_taproom": {
+      "title": "The Golden Taproom",
+      "text": "You pay the debt and still have a chest of gold to spare. New taps, fresh barrels, and a line out the door — the tavern enters its golden age.",
+      "victory": true
+    },
+    "debt_unpaid": {
+      "title": "The Deed Is Lost",
+      "text": "Dawn breaks and the landlord's patience runs out. The sign comes down, and the tavern passes to new hands.",
+      "victory": false
+    },
+    "defeated": {
+      "title": "Last Call",
+      "text": "The room spins and everything goes dark. The tavern needs a new keeper.",
+      "victory": false
+    }
+  },
+  "achievements": {
+    "first_brawl": {
+      "name": "Bouncer",
+      "description": "Win your first brawl.",
+      "condition": {"type": "combats_won", "min": 1}
+    },
+    "discretion": {
+      "name": "Discretion Is Valor",
+      "description": "Flee from a fight to live another day.",
+      "condition": {"type": "combats_fled", "min": 1}
+    },
+    "field_medic": {
+      "name": "Field Medic",
+      "description": "Use 3 consumables in combat.",
+      "condition": {"type": "items_used", "min": 3}
+    },
+    "crowd_favorite": {
+      "name": "Crowd Favorite",
+      "description": "Reach 10 reputation.",
+      "condition": {"type": "reputation", "min": 10}
+    },
+    "deep_pockets": {
+      "name": "Deep Pockets",
+      "description": "Hold 200 gold at once.",
+      "condition": {"type": "max_gold", "min": 200}
+    },
+    "seasoned_keeper": {
+      "name": "Seasoned Keeper",
+      "description": "Resolve 5 encounters.",
+      "condition": {"type": "encounters_resolved", "min": 5}
+    },
+    "freeholder": {
+      "name": "Freeholder",
+      "description": "Pay off the tavern's debt.",
+      "condition": {"type": "victory"}
+    },
+    "legend_of_the_lane": {
+      "name": "Legend of the Lane",
+      "description": "Earn the Tavern Legend ending.",
+      "condition": {"type": "outcome", "value": "tavern_legend"}
+    },
+    "golden_age": {
+      "name": "Golden Age",
+      "description": "Earn The Golden Taproom ending.",
+      "condition": {"type": "outcome", "value": "golden_taproom"}
     }
   },
   "events": [

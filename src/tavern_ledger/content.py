@@ -10,8 +10,11 @@ from typing import Any
 from tavern_ledger.models import (
     ITEM_KINDS,
     STATUS_KINDS,
+    Achievement,
+    AchievementCondition,
     Choice,
     Effects,
+    Ending,
     Enemy,
     Event,
     GameConfig,
@@ -24,6 +27,18 @@ from tavern_ledger.models import (
 EFFECT_KEYS = frozenset(
     {"gold", "reputation", "hp", "add_items", "consume", "add_statuses", "remove_statuses"}
 )
+REQUIRED_ENDING_IDS = ("debt_paid", "debt_unpaid", "defeated")
+NUMERIC_ACHIEVEMENT_TYPES = frozenset(
+    {
+        "combats_won",
+        "combats_fled",
+        "items_used",
+        "reputation",
+        "max_gold",
+        "encounters_resolved",
+    }
+)
+ACHIEVEMENT_CONDITION_KEYS = frozenset({"type", "min", "value"})
 REQUIREMENT_KEYS = frozenset({"items", "gold_min", "reputation_min"})
 CONFIG_KEYS = (
     "max_nights",
@@ -397,6 +412,94 @@ def _parse_statuses(raw: Any, errors: list[str]) -> dict[str, StatusEffect]:
     return statuses
 
 
+def _parse_endings(raw: Any, errors: list[str]) -> dict[str, Ending]:
+    endings: dict[str, Ending] = {}
+    if not isinstance(raw, dict) or not raw:
+        errors.append("endings must be a non-empty object")
+        return endings
+    for ending_id, data in raw.items():
+        prefix = f"endings.{ending_id}"
+        if not _non_empty_str(ending_id) or not isinstance(data, dict):
+            errors.append(f"{prefix} must be an object")
+            continue
+        for key in ("title", "text"):
+            if not _non_empty_str(data.get(key)):
+                errors.append(f"{prefix}.{key} must be a non-empty string")
+        victory = data.get("victory")
+        if not isinstance(victory, bool):
+            errors.append(f"{prefix}.victory must be a boolean")
+            victory = False
+        endings[ending_id] = Ending(
+            id=ending_id,
+            title=str(data.get("title", ending_id)),
+            text=str(data.get("text", "")),
+            victory=victory,
+        )
+    for required_id in REQUIRED_ENDING_IDS:
+        if required_id not in endings:
+            errors.append(f"endings must define '{required_id}'")
+    return endings
+
+
+def _parse_achievements(
+    raw: Any, errors: list[str], ending_ids: set[str]
+) -> dict[str, Achievement]:
+    achievements: dict[str, Achievement] = {}
+    if raw is None:
+        return achievements
+    if not isinstance(raw, dict):
+        errors.append("achievements must be an object")
+        return achievements
+    for achievement_id, data in raw.items():
+        prefix = f"achievements.{achievement_id}"
+        if not _non_empty_str(achievement_id) or not isinstance(data, dict):
+            errors.append(f"{prefix} must be an object")
+            continue
+        for key in ("name", "description"):
+            if not _non_empty_str(data.get(key)):
+                errors.append(f"{prefix}.{key} must be a non-empty string")
+        condition_raw = data.get("condition")
+        if not isinstance(condition_raw, dict):
+            errors.append(f"{prefix}.condition must be an object")
+            continue
+        unknown = set(condition_raw) - ACHIEVEMENT_CONDITION_KEYS
+        if unknown:
+            errors.append(f"{prefix}.condition has unknown keys: {sorted(unknown)}")
+        condition_type = condition_raw.get("type")
+        minimum: int | None = None
+        value: str | None = None
+        if condition_type in NUMERIC_ACHIEVEMENT_TYPES:
+            min_raw = condition_raw.get("min")
+            if not _is_int(min_raw) or min_raw < 1:
+                errors.append(f"{prefix}.condition.min must be a positive integer")
+            else:
+                minimum = min_raw
+            if "value" in condition_raw:
+                errors.append(f"{prefix}.condition.value is not allowed for {condition_type}")
+        elif condition_type == "victory":
+            if "min" in condition_raw or "value" in condition_raw:
+                errors.append(f"{prefix}.condition for victory takes no min or value")
+        elif condition_type == "outcome":
+            value_raw = condition_raw.get("value")
+            if not isinstance(value_raw, str) or value_raw not in ending_ids:
+                errors.append(
+                    f"{prefix}.condition.value references unknown ending '{value_raw}'"
+                )
+            else:
+                value = value_raw
+            if "min" in condition_raw:
+                errors.append(f"{prefix}.condition.min is not allowed for outcome")
+        else:
+            errors.append(f"{prefix}.condition.type is unknown: '{condition_type}'")
+        achievements[achievement_id] = Achievement(
+            id=achievement_id,
+            name=str(data.get("name", achievement_id)),
+            description=str(data.get("description", "")),
+            condition=AchievementCondition(type=str(condition_type), min=minimum, value=value),
+        )
+    return achievements
+
+
 def _parse_choices(
     raw: Any,
     prefix: str,
@@ -528,6 +631,8 @@ def parse_content(payload: Any) -> GameContent:
     items = _parse_items(payload.get("items"), errors)
     enemies = _parse_enemies(payload.get("enemies"), errors)
     statuses = _parse_statuses(payload.get("statuses"), errors)
+    endings = _parse_endings(payload.get("endings"), errors)
+    achievements = _parse_achievements(payload.get("achievements"), errors, set(endings))
     item_ids = set(items)
     enemy_ids = set(enemies)
     status_ids = set(statuses)
@@ -553,4 +658,6 @@ def parse_content(payload: Any) -> GameContent:
         enemies=enemies,
         events=events,
         statuses=statuses,
+        endings=endings,
+        achievements=achievements,
     )

@@ -24,13 +24,15 @@ def test_bundled_content_loads_and_is_well_formed() -> None:
     content = load_bundled_content()
 
     assert content.title == "Tavern Ledger"
-    assert content.version == 2
+    assert content.version == 3
     assert content.config.max_nights == 7
     assert content.config.events_per_night == 2
     assert len(content.events) == 16
     assert len(content.items) == 8
     assert len(content.enemies) == 3
     assert len(content.statuses) == 4
+    assert len(content.endings) == 5
+    assert len(content.achievements) == 9
     assert {e.id for e in content.events} >= {
         "rowdy_mercenary",
         "cellar_noises",
@@ -58,6 +60,79 @@ def test_status_effects_load_from_bundled_content() -> None:
     assert festival.choices[1].effects.add_statuses == ("tipsy",)
     healer = content.event_by_id("wandering_healer")
     assert healer.choices[0].effects.remove_statuses == ("bruised", "tipsy")
+
+
+def test_endings_and_achievements_load_from_bundled_content() -> None:
+    content = load_bundled_content()
+
+    assert set(content.endings) == {
+        "debt_paid",
+        "tavern_legend",
+        "golden_taproom",
+        "debt_unpaid",
+        "defeated",
+    }
+    assert content.endings["tavern_legend"].victory is True
+    assert content.endings["tavern_legend"].title == "Legend of the Lane"
+    assert content.endings["defeated"].victory is False
+    assert content.endings["debt_unpaid"].victory is False
+
+    assert set(content.achievements) == {
+        "first_brawl",
+        "discretion",
+        "field_medic",
+        "crowd_favorite",
+        "deep_pockets",
+        "seasoned_keeper",
+        "freeholder",
+        "legend_of_the_lane",
+        "golden_age",
+    }
+    assert content.achievements["crowd_favorite"].condition.type == "reputation"
+    assert content.achievements["crowd_favorite"].condition.min == 10
+    assert content.achievements["golden_age"].condition.value == "golden_taproom"
+    assert content.achievements["freeholder"].condition.min is None
+
+
+def test_parse_content_validates_endings_and_achievements() -> None:
+    raw = bundled_raw()
+    raw["endings"]["tavern_legend"]["title"] = ""
+    raw["endings"]["golden_taproom"]["victory"] = "yes"
+    del raw["endings"]["defeated"]
+    raw["achievements"]["first_brawl"]["condition"] = {"type": "wins", "min": 1}
+    raw["achievements"]["discretion"]["condition"] = {"type": "combats_fled", "min": 0}
+    raw["achievements"]["field_medic"]["condition"] = {
+        "type": "items_used",
+        "min": 3,
+        "value": "nope",
+    }
+    raw["achievements"]["legend_of_the_lane"]["condition"] = {
+        "type": "outcome",
+        "value": "missing_ending",
+    }
+    raw["achievements"]["freeholder"]["condition"] = {"type": "victory", "min": 1}
+
+    with pytest.raises(ContentError) as exc_info:
+        parse_content(raw)
+
+    message = str(exc_info.value)
+    assert "endings.tavern_legend.title must be a non-empty string" in message
+    assert "endings.golden_taproom.victory must be a boolean" in message
+    assert "endings must define 'defeated'" in message
+    assert "achievements.first_brawl.condition.type is unknown: 'wins'" in message
+    assert "achievements.discretion.condition.min must be a positive integer" in message
+    assert "achievements.field_medic.condition.value is not allowed" in message
+    assert "references unknown ending 'missing_ending'" in message
+    assert "condition for victory takes no min or value" in message
+
+
+def test_achievements_section_is_optional() -> None:
+    raw = bundled_raw()
+    raw.pop("achievements")
+
+    content = parse_content(raw)
+
+    assert content.achievements == {}
 
 
 def test_parse_content_validates_status_definitions_and_references() -> None:

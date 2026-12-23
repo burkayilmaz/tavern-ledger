@@ -43,6 +43,29 @@ class StatusEffect:
 
 
 @dataclass(frozen=True)
+class Ending:
+    id: str
+    title: str
+    text: str
+    victory: bool
+
+
+@dataclass(frozen=True)
+class AchievementCondition:
+    type: str
+    min: int | None = None
+    value: str | None = None
+
+
+@dataclass(frozen=True)
+class Achievement:
+    id: str
+    name: str
+    description: str
+    condition: AchievementCondition
+
+
+@dataclass(frozen=True)
 class Effects:
     gold: int = 0
     reputation: int = 0
@@ -117,6 +140,8 @@ class GameContent:
     enemies: dict[str, Enemy]
     events: tuple[Event, ...]
     statuses: dict[str, StatusEffect] = field(default_factory=dict)
+    endings: dict[str, Ending] = field(default_factory=dict)
+    achievements: dict[str, Achievement] = field(default_factory=dict)
 
     def event_by_id(self, event_id: str) -> Event:
         for event in self.events:
