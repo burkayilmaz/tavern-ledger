@@ -1,0 +1,538 @@
+{
+  "meta": {
+    "title": "Tavern Ledger",
+    "version": 1
+  },
+  "config": {
+    "max_nights": 7,
+    "events_per_night": 2,
+    "starting_gold": 40,
+    "debt": 260,
+    "starting_hp": 32,
+    "max_hp": 32,
+    "player_attack": 6,
+    "player_defense": 1,
+    "rest_heal": 3,
+    "starting_inventory": {
+      "ale": 4,
+      "stew": 3,
+      "mulled_wine": 1,
+      "bandage": 2,
+      "herbs": 1
+    }
+  },
+  "items": {
+    "ale": {
+      "name": "House Ale",
+      "description": "A frothy pint brewed in the cellar. Popular with almost everyone.",
+      "kind": "stock",
+      "value": 4
+    },
+    "stew": {
+      "name": "Hearth Stew",
+      "description": "A hearty bowl of stew that keeps the cold out.",
+      "kind": "stock",
+      "value": 6
+    },
+    "mulled_wine": {
+      "name": "Mulled Wine",
+      "description": "Warm spiced wine. Restores 6 HP when drunk.",
+      "kind": "consumable",
+      "value": 8,
+      "heal": 6
+    },
+    "bandage": {
+      "name": "Clean Bandage",
+      "description": "Patches up cuts and bruises. Restores 8 HP.",
+      "kind": "consumable",
+      "value": 5,
+      "heal": 8
+    },
+    "herbs": {
+      "name": "Bitter Herbs",
+      "description": "A bundle of herbs useful for remedies and trades.",
+      "kind": "stock",
+      "value": 3
+    },
+    "lucky_charm": {
+      "name": "Lucky Charm",
+      "description": "A bent copper coin that seems to please customers.",
+      "kind": "treasure",
+      "value": 10
+    },
+    "iron_skillet": {
+      "name": "Iron Skillet",
+      "description": "A heavy skillet kept behind the bar. +1 damage in a brawl.",
+      "kind": "weapon",
+      "value": 12,
+      "attack_bonus": 1
+    },
+    "oak_cudgel": {
+      "name": "Oak Cudgel",
+      "description": "A solid cudgel for settling arguments. +2 damage in a brawl.",
+      "kind": "weapon",
+      "value": 16,
+      "attack_bonus": 2
+    }
+  },
+  "enemies": {
+    "rowdy_patron": {
+      "name": "Rowdy Patron",
+      "description": "A loud drunk in a torn coat, spoiling for a fight.",
+      "hp": 14,
+      "attack": 4,
+      "defense": 0,
+      "gold_reward": 18,
+      "reputation_reward": 1
+    },
+    "cellar_goblin": {
+      "name": "Cellar Goblin",
+      "description": "A sneaky goblin raiding the pantry when the lights are low.",
+      "hp": 16,
+      "attack": 5,
+      "defense": 1,
+      "gold_reward": 22,
+      "reputation_reward": 1
+    },
+    "rival_enforcer": {
+      "name": "Rival Enforcer",
+      "description": "A hired thug from the tavern across the street.",
+      "hp": 22,
+      "attack": 6,
+      "defense": 1,
+      "gold_reward": 35,
+      "reputation_reward": 2
+    }
+  },
+  "events": [
+    {
+      "id": "thirsty_traveler",
+      "title": "A Thirsty Traveler",
+      "text": "A dust-covered traveler drops onto a stool and slides a silver coin across the bar. His throat is dry from the road.",
+      "weight": 3,
+      "min_night": 1,
+      "choices": [
+        {
+          "label": "Pour a house ale",
+          "result": "He drains the tankard in one go and leaves a generous tip.",
+          "requirements": {"items": {"ale": 1}},
+          "effects": {"gold": 12, "reputation": 1, "consume": {"ale": 1}}
+        },
+        {
+          "label": "Serve a bowl of hearth stew",
+          "result": "The traveler eats every last spoonful and tells you it is the best meal on the road.",
+          "requirements": {"items": {"stew": 1}},
+          "effects": {"gold": 15, "reputation": 1, "consume": {"stew": 1}}
+        },
+        {
+          "label": "Share stories about the road",
+          "result": "You trade a few tales. He promises to tell other travelers about your tavern.",
+          "effects": {"reputation": 1}
+        }
+      ]
+    },
+    {
+      "id": "rowdy_mercenary",
+      "title": "A Rowdy Mercenary",
+      "text": "A mercenary with a chipped sword demands free drinks and loudly insults your ale. The other guests edge toward the door.",
+      "weight": 2,
+      "min_night": 1,
+      "choices": [
+        {
+          "label": "Throw him out",
+          "result": "You dust off your hands as the mercenary stumbles into the street. The room erupts in applause.",
+          "effects": {"reputation": 1},
+          "combat": "rowdy_patron"
+        },
+        {
+          "label": "Calm him with a glass of mulled wine",
+          "result": "One sip of warm spiced wine and the mercenary forgets his quarrel. He even leaves a few coins.",
+          "requirements": {"items": {"mulled_wine": 1}},
+          "effects": {"gold": 10, "reputation": 2, "consume": {"mulled_wine": 1}}
+        },
+        {
+          "label": "Ignore him and keep serving",
+          "result": "He smashes two mugs before stumbling out. The cleanup costs you coin and patience.",
+          "effects": {"gold": -8, "reputation": -1}
+        }
+      ]
+    },
+    {
+      "id": "old_regular",
+      "title": "An Old Regular",
+      "text": "An old regular who has sat in the corner for years waves you over. He looks like he has a story tonight.",
+      "weight": 2,
+      "min_night": 1,
+      "choices": [
+        {
+          "label": "Listen and pour him an ale",
+          "result": "He tells you about a loose floorboard upstairs. Tucked inside it was a roll of clean bandages.",
+          "requirements": {"items": {"ale": 1}},
+          "effects": {
+            "gold": 6,
+            "reputation": 2,
+            "consume": {"ale": 1},
+            "add_items": {"bandage": 1}
+          }
+        },
+        {
+          "label": "Bring him a bowl of stew",
+          "result": "He savors every bite and tips you what little coin he has.",
+          "requirements": {"items": {"stew": 1}},
+          "effects": {"gold": 4, "reputation": 2, "consume": {"stew": 1}}
+        },
+        {
+          "label": "Just listen to his stories",
+          "result": "He presses a bundle of bitter herbs into your hand and wanders home happy.",
+          "effects": {"reputation": 1, "add_items": {"herbs": 1}}
+        }
+      ]
+    },
+    {
+      "id": "traveling_bard",
+      "title": "A Traveling Bard",
+      "text": "A traveling bard with a patched lute asks if she can play a few songs for your guests.",
+      "weight": 2,
+      "min_night": 1,
+      "choices": [
+        {
+          "label": "Let her play for tips",
+          "result": "Her gentle ballads draw a crowd, and the tip jar fills quickly.",
+          "effects": {"gold": 10, "reputation": 2}
+        },
+        {
+          "label": "Ask for a rowdy drinking song",
+          "result": "The guests sing along and drink more, though a few neighbors complain about the noise.",
+          "effects": {"gold": 14, "reputation": -1}
+        },
+        {
+          "label": "Ask her to play one quiet tune",
+          "result": "The room settles into a warm hush. A few guests leave extra coins under their glasses.",
+          "effects": {"gold": 5, "reputation": 1}
+        }
+      ]
+    },
+    {
+      "id": "cellar_noises",
+      "title": "Noises in the Cellar",
+      "text": "Something is rattling the barrels in the cellar. The cat refuses to go down the stairs.",
+      "weight": 2,
+      "min_night": 2,
+      "choices": [
+        {
+          "label": "Take a lantern and investigate",
+          "result": "You corner the goblin between two barrels. It has been gnawing at your stores.",
+          "effects": {"add_items": {"herbs": 1}},
+          "combat": "cellar_goblin"
+        },
+        {
+          "label": "Set a trap baited with ale",
+          "result": "By morning the trap holds a very sleepy creature and a bent copper coin it had stolen.",
+          "requirements": {"items": {"ale": 1}},
+          "effects": {
+            "reputation": 1,
+            "consume": {"ale": 1},
+            "add_items": {"lucky_charm": 1}
+          }
+        },
+        {
+          "label": "Bar the cellar door and ignore it",
+          "result": "You wedge a chair under the handle. Whatever it is can wait until tomorrow.",
+          "effects": {}
+        }
+      ]
+    },
+    {
+      "id": "spice_merchant",
+      "title": "The Spice Merchant",
+      "text": "A spice merchant opens a cedar box on the bar. The smell of dried herbs fills the room.",
+      "weight": 2,
+      "min_night": 2,
+      "choices": [
+        {
+          "label": "Buy two bundles of herbs for 8 gold",
+          "result": "You tuck the fragrant bundles under the counter. They will be useful later.",
+          "requirements": {"gold_min": 8},
+          "effects": {"gold": -8, "add_items": {"herbs": 2}}
+        },
+        {
+          "label": "Trade a house ale for herbs and a bandage",
+          "result": "The merchant happily swaps supplies and raises his glass to your health.",
+          "requirements": {"items": {"ale": 1}},
+          "effects": {
+            "reputation": 1,
+            "consume": {"ale": 1},
+            "add_items": {"herbs": 1, "bandage": 1}
+          }
+        },
+        {
+          "label": "Politely decline",
+          "result": "The merchant nods and packs up his cedar box.",
+          "effects": {}
+        }
+      ]
+    },
+    {
+      "id": "tavern_brawl",
+      "title": "A Tavern Brawl",
+      "text": "Two guests are shouting over a card game and chairs are about to fly. The whole room is watching you.",
+      "weight": 2,
+      "min_night": 1,
+      "choices": [
+        {
+          "label": "Step between them",
+          "result": "You separate the pair and send them both to cool off outside. Nobody else dares start trouble.",
+          "effects": {"reputation": 2},
+          "combat": "rowdy_patron"
+        },
+        {
+          "label": "Distract them with a bowl of stew",
+          "result": "The aroma of hearth stew ends the argument faster than any threat could.",
+          "requirements": {"items": {"stew": 1}},
+          "effects": {"reputation": 1, "consume": {"stew": 1}}
+        },
+        {
+          "label": "Let them settle it outside",
+          "result": "They take their argument into the street. A broken window and a spilled keg sour the mood.",
+          "effects": {"gold": -3, "reputation": -1}
+        }
+      ]
+    },
+    {
+      "id": "shady_investor",
+      "title": "A Shady Investor",
+      "text": "A wealthy stranger in a silk coat offers to 'invest' in the tavern. His coin purse is heavy, and so is his reputation.",
+      "weight": 1,
+      "min_night": 2,
+      "choices": [
+        {
+          "label": "Accept his coin",
+          "result": "He counts out a generous sum and smiles thinly. Word spreads that you do business with shady folk.",
+          "effects": {"gold": 35, "reputation": -2}
+        },
+        {
+          "label": "Negotiate a smaller share",
+          "result": "You talk him down to a smaller sum and keep most of your reputation intact.",
+          "effects": {"gold": 18, "reputation": -1}
+        },
+        {
+          "label": "Refuse politely",
+          "result": "He tips his hat and leaves. A few regulars nod in quiet approval.",
+          "effects": {"reputation": 1}
+        }
+      ]
+    },
+    {
+      "id": "rival_trouble",
+      "title": "Trouble from the Rival Tavern",
+      "text": "An enforcer from the tavern across the street plants himself by the door. His boss wants you to stop selling mulled wine.",
+      "weight": 2,
+      "min_night": 3,
+      "choices": [
+        {
+          "label": "Stand your ground",
+          "result": "You stand firm in the doorway. The regulars will remember this night for years.",
+          "effects": {"reputation": 1},
+          "combat": "rival_enforcer"
+        },
+        {
+          "label": "Buy him off with 15 gold",
+          "result": "He pockets the coin and leaves, though the regulars whisper about it.",
+          "requirements": {"gold_min": 15},
+          "effects": {"gold": -15, "reputation": 1}
+        },
+        {
+          "label": "Offer him a glass of mulled wine",
+          "result": "He drinks the whole glass, shrugs, and reports back that the tavern is not worth the trouble.",
+          "requirements": {"items": {"mulled_wine": 1}},
+          "effects": {"reputation": 1, "consume": {"mulled_wine": 1}}
+        }
+      ]
+    },
+    {
+      "id": "kitchen_fire",
+      "title": "Smoke in the Kitchen",
+      "text": "A pan of butter has caught fire and thick smoke is rolling into the taproom. There is no time to think.",
+      "weight": 1,
+      "min_night": 3,
+      "choices": [
+        {
+          "label": "Smother it with a wet cloth",
+          "result": "You smother the flames at the cost of a burned forearm. The kitchen and the tavern are saved.",
+          "effects": {"hp": -4, "reputation": 1}
+        },
+        {
+          "label": "Douse it with a mug of ale",
+          "result": "The ale puts out the fire in a hiss of steam. You have sacrificed a pint to save the roof.",
+          "requirements": {"items": {"ale": 1}},
+          "effects": {"reputation": 2, "consume": {"ale": 1}}
+        },
+        {
+          "label": "Run for the water bucket",
+          "result": "You trip on the steps, twist an ankle, and spill most of the bucket. The fire is out, but the cleanup is costly.",
+          "effects": {"hp": -2, "gold": -5}
+        }
+      ]
+    },
+    {
+      "id": "festival_night",
+      "title": "Festival Night",
+      "text": "Lanterns glow in the street and the festival crowd spills through your door. Hungry and thirsty guests press against the bar.",
+      "weight": 2,
+      "min_night": 4,
+      "choices": [
+        {
+          "label": "Serve two bowls of stew to the crowd",
+          "result": "The hungry crowd cheers. Word of your hearth stew travels down the whole street.",
+          "requirements": {"items": {"stew": 2}},
+          "effects": {"gold": 28, "reputation": 1, "consume": {"stew": 2}}
+        },
+        {
+          "label": "Tap two kegs of ale",
+          "result": "Mugs clink late into the night, though the crowd is gone before you can count all the tips.",
+          "requirements": {"items": {"ale": 2}},
+          "effects": {"gold": 20, "reputation": 1, "consume": {"ale": 2}}
+        },
+        {
+          "label": "Keep the doors half closed",
+          "result": "You let only a few guests in. It is a calm night, and the regulars appreciate the quiet.",
+          "effects": {"reputation": 1}
+        }
+      ]
+    },
+    {
+      "id": "wandering_healer",
+      "title": "A Wandering Healer",
+      "text": "A healer with a satchel of herbs notices the bruises you have collected lately and offers her services.",
+      "weight": 1,
+      "min_night": 2,
+      "choices": [
+        {
+          "label": "Pay 10 gold for treatment",
+          "result": "She cleans and binds your wounds with practiced hands. You feel much better.",
+          "requirements": {"gold_min": 10},
+          "effects": {"gold": -10, "hp": 12}
+        },
+        {
+          "label": "Trade two bundles of bitter herbs",
+          "result": "She accepts the herbs, brews a bitter tonic, and leaves you feeling whole again.",
+          "requirements": {"items": {"herbs": 2}},
+          "effects": {"hp": 10, "reputation": 1, "consume": {"herbs": 2}}
+        },
+        {
+          "label": "Thank her and decline",
+          "result": "She shrugs and moves on to the next tavern.",
+          "effects": {}
+        }
+      ]
+    },
+    {
+      "id": "tax_collector",
+      "title": "The City Tax Collector",
+      "text": "A clerk in a wax-sealed coat places a ledger on your bar. The city would like its share of your good fortune.",
+      "weight": 1,
+      "min_night": 4,
+      "choices": [
+        {
+          "label": "Pay the 20 gold fee",
+          "result": "The clerk stamps your ledger and wishes you a profitable season. Honest folk sleep well.",
+          "requirements": {"gold_min": 20},
+          "effects": {"gold": -20, "reputation": 1}
+        },
+        {
+          "label": "Haggle using your good name",
+          "result": "He eyes your crowded taproom and agrees to a reduced fee.",
+          "requirements": {"reputation_min": 3, "gold_min": 10},
+          "effects": {"gold": -10, "reputation": 1}
+        },
+        {
+          "label": "Refuse to pay",
+          "result": "He writes your name in a very thick book. The taproom falls silent.",
+          "effects": {"reputation": -2}
+        }
+      ]
+    },
+    {
+      "id": "loyal_customers",
+      "title": "Loyal Customers",
+      "text": "A table of regulars calls you over. They have been here since you took over the tavern and want to toast your health.",
+      "weight": 1,
+      "min_night": 5,
+      "choices": [
+        {
+          "label": "Treat them to mulled wine",
+          "result": "You share a round of warm spiced wine. They promise to spread the word.",
+          "requirements": {"items": {"mulled_wine": 1}},
+          "effects": {"gold": 12, "reputation": 3, "consume": {"mulled_wine": 1}}
+        },
+        {
+          "label": "Share a round of ale",
+          "result": "Mugs are raised high and a few coins find their way to your till.",
+          "requirements": {"items": {"ale": 1}},
+          "effects": {"gold": 8, "reputation": 2, "consume": {"ale": 1}}
+        },
+        {
+          "label": "Simply thank them",
+          "result": "They grin and promise to keep coming back for years.",
+          "effects": {"reputation": 2}
+        }
+      ]
+    },
+    {
+      "id": "wealthy_guest",
+      "title": "A Wealthy Guest",
+      "text": "A finely dressed guest settles into the best seat in the house and asks for whatever you would serve a friend.",
+      "weight": 1,
+      "min_night": 4,
+      "choices": [
+        {
+          "label": "Serve stew and mulled wine",
+          "result": "The guest insists it is the finest meal in the city and leaves a fortune on the table.",
+          "requirements": {"items": {"stew": 1, "mulled_wine": 1}},
+          "effects": {
+            "gold": 32,
+            "reputation": 2,
+            "consume": {"stew": 1, "mulled_wine": 1}
+          }
+        },
+        {
+          "label": "Share your best ale",
+          "result": "The guest finishes two mugs and leaves a generous tip.",
+          "requirements": {"items": {"ale": 2}},
+          "effects": {"gold": 16, "reputation": 1, "consume": {"ale": 2}}
+        },
+        {
+          "label": "Offer a free bowl of stew",
+          "result": "The guest is surprised by the kindness and quietly leaves a few coins on the way out.",
+          "requirements": {"items": {"stew": 1}},
+          "effects": {"gold": 12, "reputation": 1, "consume": {"stew": 1}}
+        }
+      ]
+    },
+    {
+      "id": "quiet_evening",
+      "title": "A Quiet Evening",
+      "text": "Rain drums on the windows and only a few regulars occupy the room. It is a rare chance to catch up on chores.",
+      "weight": 1,
+      "min_night": 1,
+      "choices": [
+        {
+          "label": "Polish the bar and rest your feet",
+          "result": "The bar gleams. You breathe easy for the first time all day.",
+          "effects": {"hp": 2, "reputation": 1}
+        },
+        {
+          "label": "Brew a bandage from your herbs",
+          "result": "You mash bitter herbs into a poultice and wrap it with clean cloth.",
+          "requirements": {"items": {"herbs": 1}},
+          "effects": {"consume": {"herbs": 1}, "add_items": {"bandage": 1}}
+        },
+        {
+          "label": "Count the coins in the till",
+          "result": "You find a few coins stuck under the drawer. A pleasant surprise.",
+          "effects": {"gold": 3}
+        }
+      ]
+    }
+  ]
+}

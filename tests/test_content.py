@@ -1,0 +1,145 @@
+from __future__ import annotations
+
+import json
+from copy import deepcopy
+from pathlib import Path
+
+import pytest
+
+from tavern_ledger.content import (
+    ContentError,
+    load_bundled_content,
+    load_content,
+    parse_content,
+)
+
+
+def bundled_raw() -> dict:
+    return json.loads(
+        Path("src/tavern_ledger/data/content.json").read_text(encoding="utf-8")
+    )
+
+
+def test_bundled_content_loads_and_is_well_formed() -> None:
+    content = load_bundled_content()
+
+    assert content.title == "Tavern Ledger"
+    assert content.version == 1
+    assert content.config.max_nights == 7
+    assert content.config.events_per_night == 2
+    assert len(content.events) == 16
+    assert len(content.items) == 8
+    assert len(content.enemies) == 3
+    assert {e.id for e in content.events} >= {
+        "rowdy_mercenary",
+        "cellar_noises",
+        "rival_trouble",
+    }
+    assert content.event_by_id("rowdy_mercenary").choices[0].combat == "rowdy_patron"
+    assert content.items["bandage"].heal == 8
+    assert content.enemies["rival_enforcer"].gold_reward == 35
+
+
+def test_parse_content_reports_all_errors_for_invalid_content() -> None:
+    raw = bundled_raw()
+    raw["items"]["mulled_wine"]["heal"] = 0
+    raw["events"][0]["choices"][0]["requirements"]["items"]["unknown_item"] = 1
+    raw["events"][0]["choices"][1]["effects"]["unknown_effect"] = 5
+    raw["events"][0]["choices"][2]["combat"] = "missing_enemy"
+    raw["events"][1]["id"] = raw["events"][0]["id"]
+
+    with pytest.raises(ContentError) as exc_info:
+        parse_content(raw)
+
+    message = str(exc_info.value)
+    assert "mulled_wine.heal must be > 0" in message
+    assert "references unknown item 'unknown_item'" in message
+    assert "unknown effect keys" in message
+    assert "references unknown enemy 'missing_enemy'" in message
+    assert "duplicate event id" in message
+
+
+def test_parse_content_rejects_unknown_item_in_starting_inventory_and_effects() -> None:
+    raw = bundled_raw()
+    raw["config"]["starting_inventory"]["mystery_meat"] = 2
+    raw["events"][0]["choices"][0]["effects"].setdefault("add_items", {})[
+        "mystery_meat"
+    ] = 1
+
+    with pytest.raises(ContentError) as exc_info:
+        parse_content(raw)
+
+    message = str(exc_info.value)
+    assert "config.starting_inventory references unknown item 'mystery_meat'" in message
+    assert "effects.add_items references unknown item 'mystery_meat'" in message
+
+
+def test_parse_content_requires_enough_events_for_the_game_length() -> None:
+    raw = bundled_raw()
+    raw["events"] = raw["events"][:5]
+
+    with pytest.raises(ContentError, match="need at least 14 events"):
+        parse_content(raw)
+
+
+def test_parse_content_validates_config_and_event_fields() -> None:
+    raw = bundled_raw()
+    raw["config"]["starting_hp"] = 999
+    raw["events"][0]["weight"] = 0
+    raw["events"][0]["min_night"] = 5
+    raw["events"][0]["max_night"] = 2
+    raw["events"][0]["choices"] = []
+
+    with pytest.raises(ContentError) as exc_info:
+        parse_content(raw)
+
+    message = str(exc_info.value)
+    assert "starting_hp must be between 1 and" in message
+    assert "weight must be a positive integer" in message
+    assert "min_night must be <= max_night" in message
+    assert "choices must be a non-empty list" in message
+
+
+def test_parse_content_accepts_defaults_and_optional_fields() -> None:
+    raw = bundled_raw()
+    # max_night defaults to max_nights; min_night defaults to 1; effects/requirements optional
+    for event in raw["events"]:
+        event.pop("max_night", None)
+        event.pop("min_night", None)
+    raw["events"][0]["choices"][2].pop("effects", None)
+    raw["events"][0]["choices"][2].pop("requirements", None)
+
+    content = parse_content(raw)
+
+    event = content.event_by_id("thirsty_traveler")
+    assert event.min_night == 1
+    assert event.max_night == 7
+    assert event.choices[2].effects.is_empty()
+    assert event.choices[2].requirements.is_empty()
+
+
+def test_load_content_handles_duplicate_keys_and_missing_files(tmp_path: Path) -> None:
+    duplicate = tmp_path / "duplicate.json"
+    duplicate.write_text('{"meta": {"title": "A", "title": "B"}}', encoding="utf-8")
+    with pytest.raises(ContentError, match="Duplicate JSON key: title"):
+        load_content(duplicate)
+
+    with pytest.raises(ContentError, match="Could not read content file"):
+        load_content(tmp_path / "missing.json")
+
+    malformed = tmp_path / "malformed.json"
+    malformed.write_text("{not json", encoding="utf-8")
+    with pytest.raises(ContentError, match="Invalid content JSON"):
+        load_content(malformed)
+
+
+def test_parse_content_rejects_non_object_root() -> None:
+    with pytest.raises(ContentError, match="root must be an object"):
+        parse_content(["not", "an", "object"])
+
+
+def test_content_is_not_mutated_by_loading_raw_copy() -> None:
+    raw = bundled_raw()
+    snapshot = deepcopy(raw)
+    parse_content(raw)
+    assert raw == snapshot
